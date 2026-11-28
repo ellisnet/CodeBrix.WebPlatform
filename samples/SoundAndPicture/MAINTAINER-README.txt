@@ -223,6 +223,9 @@ timeline time. The checks with sound:
     following clock's offset to the timeline holds, the same in both of its
     canvases; the smoothness of the clock's steps against the frame
     timestamps (median, 95th percentile, largest);
+  - a change of the engine's calibration offset (taken over gradually, not a
+    timeline move) makes the following clock neither jump nor step back, and
+    leaves the seek count as it was;
   - pause, resume, seek and speed through the controlling clock reach the
     engine (state, seek count, rate) and the following clock, and the music
     follows the seek;

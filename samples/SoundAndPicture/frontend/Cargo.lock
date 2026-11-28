@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "codebrix-audio"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 dependencies = [
  "codebrix-webplatform-types",

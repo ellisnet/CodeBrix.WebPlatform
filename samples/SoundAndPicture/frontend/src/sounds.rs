@@ -99,7 +99,7 @@ async fn serve(stream: OggStream, file: String) {
                             Ok(_) => {}
                             Err(error) => {
                                 web::console_log(&format!("a download of {file} failed: {}", error.message()));
-                                stream.end(id);
+                                stream.end_of_bytes(id);
                             }
                         }
                     });

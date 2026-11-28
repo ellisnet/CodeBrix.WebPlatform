@@ -257,6 +257,40 @@ pub async fn following(ctx: &Ctx) -> Outcome {
     )
 }
 
+/// A change of the calibration offset is taken over gradually and is NOT a timeline move: the following clock's time
+/// keeps stepping with the frames (the time reported runs at most a fifth faster or slower while the offset glides,
+/// never jumps), the seek count does not change, and the follower stays on the timeline throughout.
+pub async fn offset_glide(ctx: &Ctx) -> Outcome {
+    let engine = &ctx.engine;
+    let follower = &ctx.probes.f1;
+    let seeks = engine.seek_count();
+    follower.start();
+    frames(10).await;
+    engine.set_application_offset(0.1);
+    web::sleep_ms(1500.0).await;
+    let taken = engine.application_offset_in_use();
+    engine.set_application_offset(0.0);
+    web::sleep_ms(1500.0).await;
+    let seen = follower.stop();
+    let seeks_after = engine.seek_count();
+    let rate = engine.rate();
+    let st = steps(&seen);
+    let errors: Vec<f64> = st.iter().map(|(clock, frame, _)| (clock - frame * rate) * 1000.0).collect();
+    let largest = errors.iter().cloned().fold(0.0f64, |m, e| m.max(e.abs()));
+    let backwards = st.iter().filter(|(clock, _, _)| *clock < 0.0).count();
+    let following = seen.iter().all(|f| f.timeline.is_some_and(|t| t.following));
+    let back = engine.application_offset_in_use();
+    verdict(
+        largest < 10.0 && backwards == 0 && seeks_after == seeks && following && (taken - 0.1).abs() < 1e-6 && back.abs() < 1e-6,
+        format!(
+            "offset +100 ms, then back to 0, over {} frames of the following clock: its step against the frame's step x rate {rate} at most {largest:.2} ms off ({backwards} backward steps; a jump would be 100 ms); the offset in use {:.1} ms after 1.5 s, {:.1} ms after the return; seek count {seeks} -> {seeks_after}; following in every frame: {following}",
+            seen.len(),
+            taken * 1000.0,
+            back * 1000.0
+        ),
+    )
+}
+
 /// Pause, resume, seek and speed of the controlling clock reach the engine (its timeline's state, its seek count, its
 /// rate), the following clock moves with them, and the music follows the seek.
 pub async fn transport(ctx: &Ctx) -> Outcome {

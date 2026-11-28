@@ -21,7 +21,7 @@
     -->
     <WebPlatformPackageVersion>1.0.332.623</WebPlatformPackageVersion>
     <WebGpuPackageVersion>1.0.332.652</WebGpuPackageVersion>
-    <AudioPackageVersion>1.0.332.773</AudioPackageVersion>
+    <AudioPackageVersion>1.0.332.1300</AudioPackageVersion>
   </PropertyGroup>
 
   <ItemGroup>

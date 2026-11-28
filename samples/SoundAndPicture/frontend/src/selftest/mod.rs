@@ -204,6 +204,7 @@ async fn run(ctx: Ctx, lines: Signal<Vec<String>>) {
     // The recording sound provider, around the engine's, for the rest of the run.
     timeline::register_audio_provider(ctx.recorder.clone());
     run_check(&mut report, "clock equals timeline, frame by frame", checks::following(&ctx)).await;
+    run_check(&mut report, "an offset change glides: no clock jump, no seek", checks::offset_glide(&ctx)).await;
     run_check(&mut report, "transport through the controlling clock", checks::transport(&ctx)).await;
     run_check(&mut report, "a paused timeline stands still", checks::paused_stands_still(&ctx)).await;
     run_check(&mut report, "taking control loses no sound", checks::take_control(&ctx)).await;
