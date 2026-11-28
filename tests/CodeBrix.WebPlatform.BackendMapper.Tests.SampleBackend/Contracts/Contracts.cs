@@ -130,3 +130,28 @@ public sealed class Account
 {
     public string UserName { get; set; }
 }
+
+//Three contract types with the names of the shared client's file types: the generated code must keep them apart.
+[WireRequired]
+public sealed class FilePart
+{
+    public string Label { get; set; }
+
+    public int Index { get; set; }
+}
+
+[WireRequired]
+public sealed class ByteRange
+{
+    public long First { get; set; }
+
+    public long Last { get; set; }
+}
+
+[WireRequired]
+public sealed class ByteStream
+{
+    public string Name { get; set; }
+
+    public long Length { get; set; }
+}

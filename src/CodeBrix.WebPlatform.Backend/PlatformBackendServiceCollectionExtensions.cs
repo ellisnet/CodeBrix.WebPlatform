@@ -16,7 +16,8 @@ public static class PlatformBackendServiceCollectionExtensions
     /// answered with 400 <c>validation_failed</c> (<see cref="PlatformBackendOptions.AnswerModelBindingFailures"/>),
     /// and MVC writes no problem details of its own for bodiless 4xx answers, which the pipeline
     /// call answers with the standard error body instead
-    /// (<see cref="PlatformBackendOptions.AddProblemBodiesToStatusCodes"/>). The MVC settings are
+    /// (<see cref="PlatformBackendOptions.AddProblemBodiesToStatusCodes"/>), and the file result of an
+    /// action marked <c>[WireFile(CanSeek = true)]</c> answers range requests. The MVC settings are
     /// applied after every other MVC configuration, so the order of this call and
     /// <c>AddControllers()</c> does not matter. Then call
     /// <see cref="PlatformBackendApplicationExtensions.UsePlatformBackend(Microsoft.AspNetCore.Builder.WebApplication)"/>
@@ -55,6 +56,8 @@ public static class PlatformBackendServiceCollectionExtensions
                     api.SuppressMapClientErrors = true;
                 }
             });
+        services.AddOptions<MvcOptions>()
+            .PostConfigure(mvc => mvc.Filters.Add(new SeekableFileResultFilter()));
         return services;
     }
 }

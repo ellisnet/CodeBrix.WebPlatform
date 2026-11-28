@@ -1,0 +1,67 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>SoundAndPicture.BuildFrontend</AssemblyName>
+    <RootNamespace>SoundAndPicture.BuildFrontend</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!--
+      ONE version for every CodeBrix.WebPlatform package (the same as in the backend's project file), the ONE version
+      of the CodeBrix.WebPlatform.WebGpu packages (built and published together) and the version of the
+      CodeBrix.WebPlatform.Audio package. The WebGpu packages and the Audio package each pin
+      CodeBrix.WebPlatform.Core EXACTLY: both must pin the WebPlatformPackageVersion below, or NuGet reports a version
+      conflict. FOR NOW all three are UNPUBLISHED versions (see MAINTAINER-README.txt, THE PACKAGES); they move to
+      published versions before the sample is released.
+    -->
+    <WebPlatformPackageVersion>1.0.332.623</WebPlatformPackageVersion>
+    <WebGpuPackageVersion>1.0.332.652</WebGpuPackageVersion>
+    <AudioPackageVersion>1.0.332.773</AudioPackageVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      CodeBrix.WebPlatform.FrontendBuilder brings Core, BackendMapper, WasmShrink (wasm-opt), CodeBrix.LibGit2 and
+      CodeBrix.RustTools with it, and copies the platform's crates beside this program (frontend-crates/).
+    -->
+    <PackageReference Include="CodeBrix.WebPlatform.FrontendBuilder.ApacheLicenseForever" Version="$(WebPlatformPackageVersion)" />
+    <!--
+      The graphics crate codebrix-webgpu-graphics as a crate bundle, and through its dependency the WebGpu package's
+      bundle (wgpu, glam and the canvas host codebrix-webgpu): the packages copy webgpu-graphics-crates/ and
+      webgpu-crates/ beside this program, and Program registers them (GraphicsCrates.Register registers the WebGpu
+      bundle first).
+    -->
+    <PackageReference Include="CodeBrix.WebPlatform.WebGpu.Graphics.ApacheLicenseForever" Version="$(WebGpuPackageVersion)" />
+    <!--
+      The audio crates (codebrix-audio, lewton, ogg and the browser binding crates at the platform's versions) as a
+      crate bundle: the package copies audio-crates/ beside this program, and Program registers the bundle.
+    -->
+    <PackageReference Include="CodeBrix.WebPlatform.Audio.ApacheLicenseForever" Version="$(AudioPackageVersion)" />
+  </ItemGroup>
+
+  <!--
+    dx and wasm-bindgen: the host-tools package of the machine this program is built and run on. All five are named,
+    each only on its own platform; the package copies its programs beside this program (frontend-tools/<rid>/).
+  -->
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'X64'">
+    <PackageReference Include="CodeBrix.WebPlatform.FrontendBuilder.LinuxX64.ApacheLicenseForever" Version="$(WebPlatformPackageVersion)" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'Arm64'">
+    <PackageReference Include="CodeBrix.WebPlatform.FrontendBuilder.LinuxArm64.ApacheLicenseForever" Version="$(WebPlatformPackageVersion)" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows')) And '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'X64'">
+    <PackageReference Include="CodeBrix.WebPlatform.FrontendBuilder.WindowsX64.ApacheLicenseForever" Version="$(WebPlatformPackageVersion)" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'Arm64'">
+    <PackageReference Include="CodeBrix.WebPlatform.FrontendBuilder.MacOSArm64.ApacheLicenseForever" Version="$(WebPlatformPackageVersion)" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'X64'">
+    <PackageReference Include="CodeBrix.WebPlatform.FrontendBuilder.MacOSX64.ApacheLicenseForever" Version="$(WebPlatformPackageVersion)" />
+  </ItemGroup>
+
+</Project>

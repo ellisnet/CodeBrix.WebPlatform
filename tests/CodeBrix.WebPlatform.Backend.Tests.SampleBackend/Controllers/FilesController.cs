@@ -1,17 +1,21 @@
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using CodeBrix.WebPlatform.Core.Mapping;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 
 namespace CodeBrix.WebPlatform.Backend.Tests.SampleBackend.Controllers;
 
 /// <summary>
 /// File answers, with and without <c>[WireFile]</c>, for the tests of the answers compressed as
-/// they are sent.
+/// they are sent, and files whose parts may be requested (<c>[WireFile(CanSeek = true)]</c>) for
+/// the tests of the range answers.
 /// </summary>
 [ApiController]
 [AllowAnonymous]
@@ -26,6 +30,12 @@ public sealed class FilesController : ControllerBase
 
     /// <summary>The bytes the picture answers with (made up, but of a compressed type).</summary>
     public static readonly byte[] PictureBytes = Enumerable.Range(0, 4096).Select(i => (byte)(i % 3)).ToArray();
+
+    /// <summary>The bytes the seekable track answers with: no two neighbouring parts alike.</summary>
+    public static readonly byte[] TrackBytes = Enumerable.Range(0, 10000).Select(i => (byte)(i * 7 % 251)).ToArray();
+
+    /// <summary>The ETag the seekable track answers with.</summary>
+    public const string TrackETag = "\"track-1\"";
 
     /// <summary>The JSON text the settings file answers with.</summary>
     public static readonly string SettingsText = "{\"items\":[" + string.Join(",", Enumerable.Range(1, 100).Select(i => $"{{\"id\":{i},\"name\":\"item {i % 5}\"}}")) + "]}";
@@ -53,6 +63,35 @@ public sealed class FilesController : ControllerBase
     [HttpGet("settings")]
     [WireFile]
     public IActionResult Settings() => File(Encoding.UTF8.GetBytes(SettingsText), "application/json", "settings.json");
+
+    /// <summary>A file whose parts may be requested, from bytes, with an ETag.</summary>
+    /// <returns>The file.</returns>
+    [HttpGet("track")]
+    [WireFile(CanSeek = true)]
+    public IActionResult Track() => File(TrackBytes, "audio/ogg", null, new EntityTagHeaderValue(TrackETag));
+
+    /// <summary>A file whose parts may be requested, from a seekable stream, without an ETag.</summary>
+    /// <returns>The file.</returns>
+    [HttpGet("track-stream")]
+    [WireFile(CanSeek = true)]
+    public IActionResult TrackStream() => File(new MemoryStream(TrackBytes, writable: false), "audio/ogg");
+
+    /// <summary>The name of the file on disk, in the content root, that the seekable file action answers with.</summary>
+    public const string TrackFileName = "track-file.ogg";
+
+    /// <summary>A file whose parts may be requested, from a file on disk (the test writes it into the content root).</summary>
+    /// <param name="environment">The host's environment.</param>
+    /// <returns>The file.</returns>
+    [HttpGet("track-file")]
+    [WireFile(CanSeek = true)]
+    public IActionResult TrackFile([FromServices] IWebHostEnvironment environment)
+        => PhysicalFile(Path.Combine(environment.ContentRootPath, TrackFileName), "audio/ogg");
+
+    /// <summary>A file whose parts may be requested, of a type that is in the compressed list by default.</summary>
+    /// <returns>The file.</returns>
+    [HttpGet("seekable-data")]
+    [WireFile(CanSeek = true)]
+    public IActionResult SeekableData() => File(DataBytes, "application/octet-stream");
 
     /// <summary>The same CSV report from an action WITHOUT [WireFile].</summary>
     /// <returns>The file.</returns>

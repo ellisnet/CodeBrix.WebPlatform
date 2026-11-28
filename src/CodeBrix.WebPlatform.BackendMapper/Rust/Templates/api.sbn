@@ -45,6 +45,32 @@ pub mod {{ c.module }} {
 {{~ end ~}}
         client::send_bytes(Method::{{ f.method }}, {{ f.bytes_path }}, {{ f.body }}, {{ f.auth }}).await
     }
+
+    /// {{ f.stream_doc }}
+    pub async fn {{ f.stream_name }}({{ f.parameters }}) -> ApiResult<client::ByteStream> {
+{{~ if f.query_statement != "" ~}}
+        {{ f.query_statement }}
+{{~ end ~}}
+        client::send_stream(Method::{{ f.method }}, {{ f.bytes_path }}, {{ f.body }}, {{ f.auth }}).await
+    }
+{{~ if f.can_seek ~}}
+
+    /// {{ f.range_doc }}
+    pub async fn {{ f.range_name }}({{ f.range_parameters }}) -> ApiResult<client::FilePart> {
+{{~ if f.query_statement != "" ~}}
+        {{ f.query_statement }}
+{{~ end ~}}
+        client::send_range(Method::{{ f.method }}, {{ f.bytes_path }}, {{ f.body }}, {{ f.auth }}, {{ f.range_argument }}).await
+    }
+
+    /// {{ f.stream_from_doc }}
+    pub async fn {{ f.stream_from_name }}({{ f.stream_from_parameters }}) -> ApiResult<client::ByteStream> {
+{{~ if f.query_statement != "" ~}}
+        {{ f.query_statement }}
+{{~ end ~}}
+        client::send_stream_from(Method::{{ f.method }}, {{ f.bytes_path }}, {{ f.body }}, {{ f.auth }}, {{ f.stream_from_argument }}).await
+    }
+{{~ end ~}}
 {{~ else ~}}
     pub async fn {{ f.name }}({{ f.parameters }}) -> ApiResult<{{ f.return_type }}> {
 {{~ if f.query_statement != "" ~}}

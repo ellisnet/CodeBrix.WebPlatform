@@ -29,6 +29,23 @@ public class PlatformBackendOptionsTests
     }
 
     [Fact]
+    public void the_content_type_table_knows_the_audio_formats()
+    {
+        //Arrange
+        var options = new PlatformBackendOptions();
+
+        //Act
+        var table = options.StaticFileContentTypes;
+
+        //Assert
+        table[".ogg"].Should().Be("audio/ogg");
+        table[".oga"].Should().Be("audio/ogg");
+        table[".flac"].Should().Be("audio/flac");
+        table[".mp3"].Should().Be("audio/mpeg");
+        table[".wav"].Should().Be("audio/wav");
+    }
+
+    [Fact]
     public void the_compressed_file_types_hold_the_defaults_and_leave_woff_out()
     {
         //Arrange

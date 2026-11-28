@@ -77,6 +77,36 @@ public sealed class ThingsController : ControllerBase
     [WireFile]
     [Authorize]
     public IActionResult Report() => throw new NotSupportedException();
+
+    [HttpGet("j")]
+    [Authorize]
+    [ProducesResponseType(204)]
+    public IActionResult ClipStream() => throw new NotSupportedException();
+
+    [HttpGet("k")]
+    [WireFile]
+    [Authorize]
+    public IActionResult Clip() => throw new NotSupportedException();
+
+    [HttpGet("l")]
+    [Authorize]
+    [ProducesResponseType(204)]
+    public IActionResult SongStreamFrom() => throw new NotSupportedException();
+
+    [HttpGet("m")]
+    [WireFile(CanSeek = true)]
+    [Authorize]
+    public IActionResult Song() => throw new NotSupportedException();
+
+    [HttpGet("n")]
+    [Authorize]
+    [ProducesResponseType(204)]
+    public IActionResult MovieRange() => throw new NotSupportedException();
+
+    [HttpGet("o")]
+    [WireFile]
+    [Authorize]
+    public IActionResult Movie() => throw new NotSupportedException();
 }
 
 public sealed class UntypedHub : Hub

@@ -14,6 +14,9 @@
     Every file of the folder is copied there, in the same layout, except the folder's own
     .gitignore. The folder's files are not project items otherwise (DefaultItemExcludes), so an
     SDK's default globs (the Web SDK's **/*.json Content, None **/*) never take them twice.
+    IfDifferent, not PreserveNewest: a copy whose file differs from the folder's (in size or
+    time, either way) is replaced, so the output never keeps a file the frontend build has since
+    replaced with an older one.
   -->
   <PropertyGroup>
     <DefaultItemExcludes>$(DefaultItemExcludes);frontend-built/**</DefaultItemExcludes>
@@ -23,8 +26,8 @@
     <None Include="$(MSBuildProjectDirectory)/frontend-built/**/*"
           Exclude="$(MSBuildProjectDirectory)/frontend-built/.gitignore"
           Link="frontend-built/%(RecursiveDir)%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest"
-          CopyToPublishDirectory="PreserveNewest"
+          CopyToOutputDirectory="IfDifferent"
+          CopyToPublishDirectory="IfDifferent"
           Visible="false" />
   </ItemGroup>
 

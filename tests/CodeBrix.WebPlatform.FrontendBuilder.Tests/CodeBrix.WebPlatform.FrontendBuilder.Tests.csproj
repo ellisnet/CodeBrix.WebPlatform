@@ -24,6 +24,17 @@
     <PackageReference Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'win-x64'" Include="CodeBrix.WebPlatform.Styling.Tailwind4.WindowsX64.MitLicenseForever" Version="1.0.327.82" />
   </ItemGroup>
 
+  <!--
+    The package's buildTransitive targets file, copied beside the test assembly so that a test can
+    check the copy rule it gives a consuming program. (For this project the archive and notices
+    come through the project reference's own items, not through that file.)
+  -->
+  <ItemGroup>
+    <None Include="..\..\src\CodeBrix.WebPlatform.FrontendBuilder\buildTransitive\CodeBrix.WebPlatform.FrontendBuilder.ApacheLicenseForever.targets"
+          Link="Packaging\CodeBrix.WebPlatform.FrontendBuilder.ApacheLicenseForever.targets"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">

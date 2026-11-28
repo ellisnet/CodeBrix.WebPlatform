@@ -144,6 +144,20 @@ public class BackendMapperTests
     }
 
     [Fact]
+    public void Map_reads_whether_parts_of_a_file_may_be_requested()
+    {
+        //Act
+        var track = Endpoint("Track");
+
+        //Assert
+        track.IsFile.Should().BeTrue();
+        track.CanSeek.Should().BeTrue();
+        track.SuccessStatus.Should().Be(200);
+        Endpoint("Export").CanSeek.Should().BeFalse();
+        Endpoint("List").CanSeek.Should().BeFalse();
+    }
+
+    [Fact]
     public void Map_reads_a_contract_class_field_by_field()
     {
         //Assert
@@ -308,6 +322,9 @@ public class BackendMapperTests
         problems.Should().Contain(p => p.StartsWith("ThingsController.WrongErrorBody:") && p.Contains("ApiProblem"));
         problems.Should().Contain(p => p.StartsWith("ThingsController.FileByPost:") && p.Contains("must answer GET"));
         problems.Should().Contain(p => p.StartsWith("ThingsController.Report:") && p.Contains("'report_bytes'"));
+        problems.Should().Contain(p => p.StartsWith("ThingsController.Clip:") && p.Contains("'clip_stream'"));
+        problems.Should().Contain(p => p.StartsWith("ThingsController.Song:") && p.Contains("'song_stream_from'") && p.Contains("CanSeek"));
+        problems.Should().NotContain(p => p.StartsWith("ThingsController.Movie:"));
         problems.Should().Contain(p => p.StartsWith("UntypedHub:") && p.Contains("Hub<TClient>"));
         problems.Should().Contain(p => p.StartsWith("UntypedHub:") && p.Contains("[WireHub("));
         problems.Should().Contain(p => p.StartsWith("ReplyHub:") && p.Contains("who may connect"));

@@ -502,11 +502,12 @@ value.
 
 For an application-wide change use RustTypeMap instead (below).
 
-[WireFile]
-----------
+[WireFile] / [WireFile(CanSeek = true)]
+---------------------------------------
 Target: method (a REST action). The action's answer is a file, not JSON. The
 action must answer GET, reads no body and needs no declared response type.
-The generated code gets TWO functions for it, with the same arguments:
+The generated code gets THREE functions for it, with the same arguments (and
+two more with CanSeek, below):
   <name>_url(..) -> String
       BUILDS THE ADDRESS; the frontend hands it to the browser to download or
       show (browser::navigate).
@@ -524,11 +525,44 @@ The generated code gets TWO functions for it, with the same arguments:
       Cache-Control: no-store never is. An action that answers private data
       (one user's file) should answer Cache-Control: no-store. Every other
       generated call is sent "no-store" and never stored.
-Both names are taken, so no other action of the same controller may be named
-<Name>Url or <Name>Bytes; BackendMapper reports such a clash as a problem.
+  <name>_stream(..).await -> ApiResult<ByteStream>
+      FETCHES THE FILE AS IT ARRIVES: the same request as <name>_bytes
+      (client::send_stream), but the body is handed over in pieces as they
+      come in, so a long file (a music track) can be used before it has all
+      downloaded and is never held in memory whole. The status, the session
+      refresh and an error answer are settled before the stream is returned.
+CanSeek = true says that PARTS of the file may be requested. The backend
+library then answers range requests for the file the action returns (see
+FILES WHOSE PARTS MAY BE REQUESTED below), and the generated code gets two
+more functions:
+  <name>_range(.., range: ByteRange).await -> ApiResult<FilePart>
+      READS ONE PART of the file (client::send_range): ByteRange::Span
+      { start, length }, ByteRange::From { start } (to the end) or
+      ByteRange::Last { length } (the last bytes of the file). The FilePart
+      holds the bytes, where they start in the file and the size of the WHOLE
+      file.
+  <name>_stream_from(.., offset: u64).await -> ApiResult<ByteStream>
+      FETCHES THE FILE FROM A BYTE OFFSET to its end, as it arrives
+      (client::send_stream_from).
+  The extra argument comes last; when a route or query value of the action
+  already has the name range or offset, it is range_2 / offset_2. The client
+  types (ByteRange, ByteStream, FilePart) are in
+  codebrix_webplatform::api::client, whose documentation of them says what
+  they promise (the cache, the error when a server answers the whole file
+  instead of the part). The generated code names them through that module
+  (client::ByteStream, client::ByteRange, client::FilePart) and does not
+  import them, so a contract type of the backend's with one of those names
+  (a class FilePart) keeps its own meaning in the generated code.
+All these names are taken, so no other action of the same controller may be
+named <Name>Url, <Name>Bytes or <Name>Stream, nor, with CanSeek, <Name>Range
+or <Name>StreamFrom; BackendMapper reports such a clash as a problem.
+WHEN UPGRADING from a platform without the file functions: every [WireFile]
+action <Name> now also takes <Name>Stream (and, with CanSeek, <Name>Range and
+<Name>StreamFrom). A controller that already has an action of such a name
+beside the [WireFile] one gets that mapping problem: rename one of the two.
 With the backend's CompressResponses = FileAnswers, the answers of [WireFile]
 actions - and nothing else - are compressed as they are sent (see
-COMPRESSION, and THE RISK there).
+COMPRESSION, and THE RISK there); a CanSeek action's answers never are.
 
     // in MeshesController ([Route("api/meshes")], [Authorize])
     [HttpGet("{id:guid}/data.bin")]
@@ -546,6 +580,30 @@ COMPRESSION, and THE RISK there).
     let data: Vec<u8> = meshes::data_bytes(&id).await.map_err(|e| e.message())?;
     // ... or let the browser download it
     codebrix_webplatform::browser::navigate(&meshes::data_url(&id));
+
+    // A file whose parts may be requested (in TracksController,
+    // [Route("api/tracks")], [Authorize]):
+    [HttpGet("{id:guid}/audio.ogg")]
+    [WireFile(CanSeek = true)]
+    public IActionResult Audio(Guid id)
+    {
+        StoredTrack track = _store.Find(id);
+        // Ranges: nothing to do. The ETag (Microsoft.Net.Http.Headers) lets
+        // the frontend tell a file that changed between two of its parts.
+        return track == null
+            ? new ApiProblemResult(ApiProblems.NotFound())
+            : PhysicalFile(track.Path, "audio/ogg", null,
+                  new EntityTagHeaderValue($"\"{track.Version}\""));
+    }
+
+    // frontend (Rust):
+    use crate::generated::api::tracks;
+    use codebrix_webplatform::api::client::ByteRange;
+    let end = tracks::audio_range(&id, ByteRange::Last { length: 65536 })
+        .await?;
+    // end.total_size: the size of the whole file
+    let mut stream = tracks::audio_stream_from(&id, 1_000_000).await?;
+    while let Some(piece) = stream.next().await { let bytes = piece?; /* .. */ }
 
 [WireIgnore]
 ------------
@@ -951,7 +1009,9 @@ the same wherever the type is named).
         this IServiceCollection services,
         Action<PlatformBackendOptions> configure = null);
         // registers the options and MVC's settings (the model-binding answer;
-        // no MVC problem details for bodiless 4xx answers). The order of this
+        // no MVC problem details for bodiless 4xx answers; the result filter
+        // that answers ranges for [WireFile(CanSeek = true)] actions, see
+        // FILES WHOSE PARTS MAY BE REQUESTED). The order of this
         // call and AddControllers() does not matter. May be called more than
         // once; the settings add up. ArgumentNullException (services).
 
@@ -1290,8 +1350,10 @@ CONTENT TYPES (StaticFileContentTypes). The extension -> content type table
 of the served files, pre-filled with ASP.NET Core's table and the
 platform's corrections and additions: .wasm application/wasm, .ttf font/ttf,
 .otf font/otf, .hdr image/vnd.radiance, .glb model/gltf-binary, .gltf
-model/gltf+json, .wgsl text/wgsl (.bin is application/octet-stream in
-ASP.NET Core's table). A file whose extension is NOT in the table is not
+model/gltf+json, .wgsl text/wgsl, .ogg audio/ogg (ASP.NET Core's table
+says video/ogg), .flac audio/flac (.bin is application/octet-stream, .oga
+audio/ogg, .mp3 audio/mpeg and .wav audio/wav in ASP.NET Core's table). A
+file whose extension is NOT in the table is not
 served (404) - .toml, for example, has no type in it. A text/ type without
 a charset is served with "; charset=utf-8" added. Change it in the options
 call (it is read once, by UsePlatformBackend):
@@ -1304,7 +1366,8 @@ backend's BUILD output and its PUBLISH output, and keeps the folder's files
 out of the SDK's default items (so the Web SDK's own globs never take them
 twice). The backend's .csproj needs nothing for it. Build the frontend
 BEFORE building or publishing the backend: what is copied is what the
-folder holds then. The backend looks in frontend-built/ of its CONTENT ROOT,
+folder holds then (every file that differs from the copy already there,
+older or newer). The backend looks in frontend-built/ of its CONTENT ROOT,
 which is:
 
     dotnet run (an IDE)      the project folder: frontend-built/ itself
@@ -1578,7 +1641,8 @@ COMPRESSING THE BACKEND'S ANSWERS (CompressResponses, default None)
     answers: text it writes itself (text/plain, text/html, text/csv), a
     File(...) or PhysicalFile(...) result, JSON. To have a download
     compressed, mark its action [WireFile] (which also gives the frontend
-    its <name>_url and <name>_bytes functions), or let a proxy compress it.
+    its <name>_url, <name>_bytes and <name>_stream functions), or let a
+    proxy compress it.
     Inside a [WireFile] answer, a type in CompressedFileTypes is
     compressed, and so are JSON and the action's error answers (its problem
     bodies); every other type is not. The set's defaults:
@@ -1599,7 +1663,9 @@ COMPRESSING THE BACKEND'S ANSWERS (CompressResponses, default None)
     answers of actions without [WireFile] are still not compressed.
   - NEVER compressed this way: a type not in CompressedFileTypes (by
     default images, archives, PDF, WOFF and WOFF2 fonts, audio, video), not
-    even in a [WireFile] answer; the served files (compressed when the
+    even in a [WireFile] answer; every answer of a [WireFile(CanSeek = true)]
+    action, whatever its type and whether or not it is a part (a part must
+    be the file's own bytes); the served files (compressed when the
     frontend is built, served as they are); every address below /api/hubs
     and every hub endpoint (negotiate, long polling, WebSockets);
     text/event-stream; an answer that already has a Content-Encoding or a
@@ -1652,6 +1718,59 @@ WHAT YOU CANNOT DO
     sent.
 
 
+FILES WHOSE PARTS MAY BE REQUESTED ([WireFile(CanSeek = true)])
+===============================================================
+
+THE RULE. An action marked [WireFile(CanSeek = true)] answers HTTP range
+requests for the file result it returns, without doing anything itself:
+AddPlatformBackend adds an MVC result filter that sets the result's
+EnableRangeProcessing. An action with [WireFile] alone (or without it)
+behaves exactly as before: a Range header is ignored and the whole file is
+answered with 200. Use CanSeek for a file the frontend reads in parts or
+from an offset - a long sound track it seeks in, a large data file it reads
+piece by piece.
+
+THE ACTION MUST RETURN A FILE RESULT WHOSE CONTENT CAN BE READ FROM ANY
+POSITION: File(bytes, type), PhysicalFile(path, type), or File(stream, type)
+with a SEEKABLE stream (a FileStream, a MemoryStream). A result that is not a
+FileResult (bytes written to Response.Body, an IResult) gets no ranges. For a
+long file, return the file on disk (PhysicalFile) or a FileStream, not a byte
+array built per request.
+
+WHAT IS ANSWERED (ASP.NET Core's own range handling, proved by Backend.Tests):
+  - every answer carries Accept-Ranges: bytes; a request without Range gets
+    200 with the whole file (its Content-Length is the file's size).
+  - Range: bytes=0-99 (from the start), bytes=4000-4999 (the middle),
+    bytes=9000- (to the end), bytes=-500 (the last 500 bytes) and a range
+    that runs past the end (cut at the end): 206 Partial Content with those
+    bytes and Content-Range: bytes <first>-<last>/<size of the whole file>.
+  - a range that starts at or past the end: 416 with Content-Range:
+    bytes */<size of the whole file> and, below /api, the standard problem
+    body (validation_failed, "The requested range is not in the file.").
+  - If-Range with the file's ETag: the part while the ETag matches, the
+    whole file (200) when it does not - so a file that changed between two
+    requests is never mixed. This needs an ETag (or Last-Modified) on the
+    result: File(bytes, type, lastModified, new EntityTagHeaderValue("\"v1\""));
+    PhysicalFile gives Last-Modified from the file by itself. Without either,
+    If-Range always gets the whole file. (That is for other clients: the
+    platform's own client - the generated <name>_range and
+    <name>_stream_from - sends no If-Range. It hands the frontend each
+    part's ETag instead; see THE FILE CHANGING BETWEEN REQUESTS in
+    FRONTENDBUILDER API REFERENCE: THE SHARED RUST CRATE.)
+  - GIVE THE RESULT AN ETAG when the file can change while a frontend reads
+    it in parts: the frontend can tell a changed file only by the ETag.
+    PhysicalFile(path, type) sends Last-Modified but NO ETag; use
+    PhysicalFile(path, type, lastModified, new EntityTagHeaderValue(..))
+    with a tag that changes with the file's content (a version number, a
+    hash stored beside it).
+  - NEVER COMPRESSED: no answer of a CanSeek action is compressed as it is
+    sent, whatever CompressResponses and CompressedFileTypes say, whole file
+    or part (a part must be the file's own bytes, at the offsets the
+    frontend asked for).
+  - Serve sound as its own type (audio/ogg, audio/flac, audio/mpeg,
+    audio/wav), not application/octet-stream.
+
+
 BACKEND API REFERENCE: THE ERROR BODIES
 =======================================
 
@@ -1673,7 +1792,8 @@ the backend's own answers too:
     ApiProblems.ForStatus(status)
         // the body the platform gives a bodiless 4xx: 404 and 405 not_found
         // ("There is no such API route.", with the real status), 403
-        // forbidden, 409 conflict, 429 rate_limited, 415 and every other
+        // forbidden, 409 conflict, 429 rate_limited, 415, 416 ("The
+        // requested range is not in the file.") and every other
         // validation_failed
     const string ValidationTitle, NoSuchApiRouteTitle, DefaultNotFoundTitle
 
@@ -1925,14 +2045,24 @@ WHAT THE GENERATED CODE LOOKS LIKE
         pub fn logo_url(id: &str) -> String                      // [WireFile]
         /// `GET /api/clients/{id}/logo.png` (needs sign-in), the file read as bytes.
         pub async fn logo_bytes(id: &str) -> ApiResult<Vec<u8>>  // [WireFile]
+        /// `GET /api/clients/{id}/logo.png` (needs sign-in), the file's ...
+        pub async fn logo_stream(id: &str) -> ApiResult<client::ByteStream> // same
     }
 
 Naming and shape rules of the generated code:
   * module   = the controller's name without "Controller", in snake_case
   * function = the action's name in snake_case, without an "Async" suffix; a
-               [WireFile] action gets two: "_url" appended (returns String,
-               the address) and "_bytes" appended (an async fn returning
-               ApiResult<Vec<u8>>, the file's bytes)
+               [WireFile] action gets three: "_url" appended (returns String,
+               the address), "_bytes" appended (an async fn returning
+               ApiResult<Vec<u8>>, the file's bytes) and "_stream" appended
+               (an async fn returning ApiResult<client::ByteStream>, the
+               body in pieces); with CanSeek also "_range" (one part, an
+               extra last argument `range: client::ByteRange`,
+               ApiResult<client::FilePart>) and "_stream_from" (an extra
+               last argument `offset: u64`, ApiResult<client::ByteStream>).
+               The client's types are always written through the `client`
+               module the file imports; api.rs imports from it only
+               `client::{self, Auth, Method}`
   * arguments: route values in path order, then the body (`&T`), then the
                query values. String-like values are taken as `&str`, numbers,
                flags, dates and enums by value, everything else by reference.
@@ -2032,7 +2162,12 @@ out; names are snake_case):
                    return_type, method, auth, query_statement, path, body,
                    and for a file endpoint bytes_name, bytes_doc,
                    bytes_return_type, bytes_path - the function that reads
-                   the file's bytes; empty otherwise)
+                   the file's bytes - and stream_name, stream_doc - the one
+                   that reads it in pieces; for one that can seek also
+                   can_seek, range_name, range_doc, range_parameters,
+                   range_argument, stream_from_name, stream_from_doc,
+                   stream_from_parameters, stream_from_argument; empty
+                   (false) otherwise)
     hubs[]         name, clr_name, descriptor, path, requires_sign_in,
                    sign_in_doc,
                    methods[] (name, wire_name, is_stream, parameters,
@@ -3416,8 +3551,10 @@ The crate depends on dioxus, reqwest, serde, serde_json, web-sys, js-sys,
 wasm-bindgen, wasm-bindgen-futures and futures-core, and on its own
 browser-free part, codebrix-webplatform-types (SharedRustCrate.TypesCrateName),
 a crate in the folder types/ inside its own that depends on serde only and
-holds the calendar date; codebrix_webplatform::dates IS that crate's module
-(re-exported), so a frontend never names it. The versions it names are
+holds the calendar date and the shared timeline; codebrix_webplatform::dates
+and codebrix_webplatform::timeline ARE that crate's modules (re-exported), so
+a frontend never names it. (reqwest has its `json` and `stream` features on.)
+The versions it names are
 the platform's: the application's frontend uses the same ones (one Cargo.lock
 resolves both). It switches on the web-sys features its own code needs; the
 frontend names only the ones ITS code uses.
@@ -3486,14 +3623,27 @@ WHAT THE CRATE PROVIDES (Rust)
         - a success answer read as JSON (send_json), as nothing
           (send_empty) or as the bytes it is (send_bytes, which the
           generated <name>_bytes functions of [WireFile] actions call);
-        - the browser's HTTP cache: send_bytes with GET or HEAD uses the
-          fetch cache mode "no-cache" (the browser may keep the answer and
-          revalidates it with the server every time, so the backend's
-          Cache-Control and ETag decide whether it is downloaded again);
-          everything else - send_json, send_empty, the session refresh,
-          send_bytes with any other method - is "no-store";
-        - any non-success answer becomes an ApiError, whichever of the three
+        - a file read in pieces as they arrive (send_stream, a ByteStream;
+          the generated <name>_stream), one part of a file (send_range, a
+          FilePart; <name>_range) and a file read in pieces from a byte
+          offset on (send_stream_from; <name>_stream_from) - the last two
+          are HTTP range requests, which an action marked
+          [WireFile(CanSeek = true)] answers (see FILES IN PIECES AND IN
+          PARTS below);
+        - the browser's HTTP cache: send_bytes and send_stream with GET or
+          HEAD use the fetch cache mode "no-cache" (the browser may keep the
+          answer and revalidates it with the server every time, so the
+          backend's Cache-Control and ETag decide whether it is downloaded
+          again); everything else - send_json, send_empty, the session
+          refresh, send_bytes / send_stream with any other method, and EVERY
+          ranged request (send_range, send_stream_from) - is "no-store";
+        - any non-success answer becomes an ApiError, whichever function
           sent it (an error answer is always the standard JSON problem body);
+          for a stream that is settled BEFORE the stream is returned, so an
+          Ok(ByteStream) only ever carries a success's body. A 401 that
+          leads to a refresh (or ends the session) is read to its end first,
+          by every function alike: a failure while it arrives is that
+          request's Network error, and nothing else happens;
         - it keeps note of the requests that change state while they are in
           flight (any of them may set or clear the session cookies: sign-in,
           sign-out, a refresh); the SignalR client waits for them before it
@@ -3523,7 +3673,87 @@ WHAT THE CRATE PROVIDES (Rust)
       pub async fn send_json<T>(method, path, body, auth) -> Result<T, ApiError>
       pub async fn send_empty(method, path, body, auth) -> Result<(), ApiError>
       pub async fn send_bytes(method, path, body, auth) -> Result<Vec<u8>, ApiError>
+      pub async fn send_stream(method, path, body, auth) -> Result<ByteStream, ApiError>
+      pub async fn send_range(method, path, body, auth, range: ByteRange)
+          -> Result<FilePart, ApiError>
+      pub async fn send_stream_from(method, path, body, auth, offset: u64)
+          -> Result<ByteStream, ApiError>
       pub fn body<B: Serialize>(value: &B) -> Result<String, ApiError>
+
+      FILES IN PIECES AND IN PARTS. ByteRange, FilePart and ByteStream are
+      in api::client and also in api (codebrix_webplatform::api::ByteRange).
+          pub enum ByteRange {            // Copy, Eq, Hash
+              From { start: u64 },                 // start to the end
+              Span { start: u64, length: u64 },    // length bytes from start
+              Last { length: u64 },                // the last length bytes
+          }
+          pub struct FilePart {           // Clone, Debug, Default, Eq
+              pub bytes: Vec<u8>,
+              pub start: u64,            // where bytes[0] sits in the file
+              pub total_size: u64,       // the WHOLE file's size
+              pub etag: Option<String>,  // the answer's ETag, verbatim
+          }
+          ByteStream (not Send; Debug; also a futures_core::Stream):
+              async next() -> Option<Result<Vec<u8>, ApiError>>
+                                         // a piece as soon as it arrives
+                                         // (never empty); None at the end;
+                                         // an error ends it (then None)
+              start() -> u64             // offset of its first byte in the
+                                         // file: 0, or the ranged answer's
+              total_size() -> Option<u64>  // the whole file's size: from
+                                         // Content-Range (ranged), from
+                                         // Content-Length (send_stream,
+                                         // None when the answer is
+                                         // compressed)
+              etag() -> Option<&str>     // known before the first piece
+              ByteStream::from_pieces(pieces, start, total_size)
+                  .with_etag(etag)       // a stream of pieces at hand: for
+                                         // tests, and for code that has them
+      Dropping a ByteStream before its end stops the download. A ByteStream
+      that is KEPT BUT NOT READ keeps its download, and a connection, open:
+      over HTTP/1.1 (a development backend on plain http) the browser opens
+      only a few connections per origin (six), and every other request to the
+      backend, JSON calls included, waits behind such streams. Drop a stream
+      you stop reading for a while (a paused player that read ahead) and ask
+      again later with send_stream_from from where you stopped.
+      send_stream answered with 206 Partial Content (a part, although none
+      was asked for) fails with Decode. What a ranged request (send_range,
+      send_stream_from) fails with:
+        - the server answered a success that is not 206 Partial Content - as
+          a rule 200 with the WHOLE file, because the server or the action
+          does not answer range requests (mark it [WireFile(CanSeek =
+          true)]): ApiError::Problem with code "range_not_supported" and the
+          answer's own status (200); test with is_range_not_supported(). The
+          whole file is NOT downloaded;
+        - a range that begins at or beyond the end of the file: the server's
+          416 answer, an ordinary ApiError::Problem (is_range_not_satisfiable();
+          the platform's backend gives it the code "validation_failed") -
+          except a range that starts at the beginning of an EMPTY file (the
+          416 says bytes */0): From { start: 0 }, Span { start: 0, .. } and
+          any Last give a FilePart of no bytes (start and total_size 0), and
+          send_stream_from(.., 0) a stream of no pieces with total_size
+          Some(0);
+        - ByteRange::Span { length: 0 } or Last { length: 0 }: NotSent, and
+          nothing is sent;
+        - a 206 without a readable Content-Range, or (send_range) without the
+          total size or with a body of another length than it names: Decode;
+        - a 206 for other bytes than were asked for - starting elsewhere,
+          running past a Span, a Last that does not end at the end of the
+          file - Decode; and for send_stream_from a part that does not run to
+          the end of the file when its size is known (a server that caps the
+          size of a part): Decode, so a stream never ends early as if the
+          file ended there.
+      A part may be SHORTER than a Span or From asked for (the file ends
+      first, or the server sends less): start + bytes.len() is where it ends.
+      THE FILE CHANGING BETWEEN REQUESTS. Each part carries the ETag of the
+      file it came from (FilePart::etag, ByteStream::etag(), known before a
+      byte is read). Code that puts a file together from several requests
+      (a seek in a long track) compares each part's ETag with the first
+      one's and starts again when they differ; a strong ETag (one that does
+      not start with W/) that is the same means the same file. No If-Range
+      header is sent: a server that answers a changed file with 200 would
+      fail with "range_not_supported" anyway. A backend that sends no ETag
+      gives no way to tell (etag is None).
 
       SESSION REFRESH OUTCOMES. A refresh is REFUSED only when the server
       looked at the session and said no: a 4xx answer other than 408 and 429
@@ -3565,6 +3795,13 @@ WHAT THE CRATE PROVIDES (Rust)
       field(name) -> Option<String>     the first message for a field
       form_message(known_fields) -> String   the title plus messages for
                                              fields the form does not show
+      is_range_not_supported() -> bool   a ranged request answered with the
+                                 whole file (code "range_not_supported",
+                                 status() the answer's 2xx; FILES IN PIECES
+                                 AND IN PARTS)
+      is_range_not_satisfiable() -> bool   status() == Some(416): a range that
+                                 begins at or beyond the end of the file
+                                 (whatever the body's code)
       pub type ApiResult<T> = Result<T, ApiError>;
       code() is "network" for Network and "not_sent" for NotSent; their
       message() is "Could not reach the server. ..." and "This page could
@@ -3587,6 +3824,96 @@ WHAT THE CRATE PROVIDES (Rust)
       crate's name, and nothing browser-bound is built:
           codebrix-webplatform = { package = "codebrix-webplatform-types",
               path = "../frontend/platform/codebrix-webplatform/types" }
+
+  codebrix_webplatform::timeline
+      The ONE timeline pictures and sound share, and the registry through
+      which a package that owns a clock or plays sound (an audio library) and
+      a package that draws (a graphics library) find each other without
+      naming each other. Joining them is the application's choice; with
+      nothing registered the lookups are None and nothing in the platform
+      changes. Plain Rust in the browser-free types crate
+      (codebrix_webplatform_types::timeline is the same module and the same
+      registry). Single-threaded: Rc providers, one registry per thread.
+          pub enum TimelineState { NotStarted, Running, Stopped }  // Default
+                                         // NotStarted
+          pub trait ClockProvider {      // seconds; continuous - it jumps
+                                         // only by seek
+              fn now(&self) -> f64;      // the time AS HEARD (output delay
+                                         // taken off)
+              fn time_at_frame(&self, timestamp_ms: f64) -> f64;
+                                         // for a requestAnimationFrame
+                                         // timestamp (performance.now() ms)
+              fn state(&self) -> TimelineState;
+              fn rate(&self) -> f64;     // 1 = real time
+              fn pause(&self);  fn resume(&self);
+              fn seek(&self, seconds: f64);  fn set_rate(&self, rate: f64);
+              fn seek_count(&self) -> u64 { 0 }   // see THE MOVES below
+          }
+          pub struct SoundId(pub u64);   // Copy, Eq, Hash
+          pub struct AnalysisRequest {   // Default
+              pub source: Option<String>,   // a sound or group; None: all
+              pub waveform_samples: usize,  pub spectrum_bands: usize,
+          }
+          pub struct AudioAnalysis {     // Default
+              pub time: f64,
+              pub waveform: Vec<f32>,    // -1..1, mono mix
+              pub spectrum: Vec<f32>,    // 0..1 per band, low to high
+              pub loudness: f32,         // 0..1
+              pub beat: bool,            // a beat at (or within a frame of)
+                                         // time
+              pub beat_strength: f32,    // 0..1
+          }
+          pub trait AudioProvider {
+              fn play(&self, name: &str, at: f64) -> Option<SoundId>;
+                                         // the sound the APPLICATION named
+                                         // so; a past time = now; None: no
+                                         // such name
+              fn stop(&self, sound: SoundId, at: f64);
+              fn analysis(&self, at: f64, request: &AnalysisRequest)
+                  -> Option<AudioAnalysis>;   // `at` may lie slightly ahead
+          }
+          register_clock_provider(Rc<dyn ClockProvider>)  // replaces any
+          unregister_clock_provider()
+          clock_provider() -> Option<Rc<dyn ClockProvider>>
+          register_audio_provider(Rc<dyn AudioProvider>)  // replaces any
+          unregister_audio_provider()
+          audio_provider() -> Option<Rc<dyn AudioProvider>>
+      THE REGISTRY never holds its borrow while a provider's code runs: a
+      lookup hands out a clone of the Rc, and a provider that is replaced or
+      unregistered is dropped after the registry is released. A provider's
+      methods and its Drop may therefore register, unregister and look up
+      (during a thread's own end the lookups are None). A provider is called
+      in the middle of its caller's work (a canvas clock reads the timeline
+      while it steps a frame): it does what it is asked and returns, and
+      does not call back into that caller.
+      THE MOVES (seek_count). How many times the timeline has been MOVED since
+      the provider was created: by a seek (whoever called it), or by any
+      other discontinuity that is not time going by (a loop back to a start).
+      Every move counts, however small, and so does a seek to (about) the
+      time it already had whenever the provider carried it out as a move (a
+      sound provider: whenever it dropped or restarted sound playing or
+      asked for ahead); only a seek the provider ignored completely may
+      leave it unchanged. Pause, resume and set_rate are not moves. The count
+      never goes down and already includes a move by the time it returns
+      (before now() / time_at_frame() first give a time after a move of the
+      provider's own). A provider that reports moves returns at least 1 from
+      its creation, so 0 always means "not reported". A follower that sees
+      the count change between two frames knows the timeline jumped,
+      however small the jump, and treats it as a seek (sounds it asked for
+      ahead are no longer valid); it compares only for a change. The
+      default, 0 forever: the provider does not report moves, and followers
+      judge by the size of the timeline's change between frames.
+      THE MEANING. While Running the timeline advances at rate x real time;
+      before audio has started (NotStarted) a provider advances it on browser
+      frame time, and when audio starts the audio clock takes over from the
+      same value, with no jump. Stopped means paused or interrupted. Sound
+      plays at the rate (its pitch follows). A canvas clock that FOLLOWS the
+      timeline advances by its change between frames and still applies its
+      own pause and speed; the one clock the application makes the
+      CONTROLLER forwards its pause, resume, seek and speed to the provider.
+      New capabilities arrive as trait methods with default bodies, so a
+      provider keeps compiling; build the two structs with
+      `..Default::default()` so a later field does not break the code.
 
   codebrix_webplatform::query::{encode, QueryString, decode, parse, value}
       Percent-encoding and `?a=1&b=2` building that skips empty values; and
@@ -4316,15 +4643,24 @@ COMMON PITFALLS TO AVOID
     actions: one that takes the body and answers with an identifier, and a
     [WireFile] GET that answers with the file for that identifier.
 
-  * "the generated function '..._url' (or '..._bytes') would have the same
-    name as one generated for another action of this controller"
-    A [WireFile] action named X takes the names x_url and x_bytes as well, so
-    the same controller cannot also have an action named XUrl or XBytes.
-    Rename one of the two actions.
+  * "the generated function '..._url' (or '..._bytes', '..._stream',
+    '..._range', '..._stream_from') would have the same name as one
+    generated for another action of this controller"
+    A [WireFile] action named X takes the names x_url, x_bytes and x_stream
+    as well (and with CanSeek x_range and x_stream_from), so the same
+    controller cannot also have an action named XUrl, XBytes or XStream (or
+    XRange, XStreamFrom). Rename one of the two actions.
 
   * Expecting <name>_bytes to stream. It reads the whole answer into memory
-    before it returns; for a very large file hand <name>_url to the browser
-    instead.
+    before it returns; for a very large file use <name>_stream (the body in
+    pieces), or hand <name>_url to the browser.
+
+  * Expecting <name>_range on a [WireFile] action without CanSeek. Only
+    [WireFile(CanSeek = true)] gets <name>_range and <name>_stream_from, and
+    only such an action's file answers ranges (an action without it ignores
+    Range and answers the whole file). Its action must return a FileResult
+    over bytes, a file on disk or a seekable stream; see FILES WHOSE PARTS
+    MAY BE REQUESTED.
 
   * Leaving private data cacheable. The browser may store a <name>_bytes
     answer (it revalidates it every time, but keeps the copy). A [WireFile]
@@ -4600,10 +4936,11 @@ COMMON PITFALLS TO AVOID
     and nothing else: an action without the attribute that answers with
     File(...), PhysicalFile(...) or text it writes itself is sent as it is.
     Mark the action [WireFile] (it must answer GET and read no body; the
-    frontend gets its <name>_url and <name>_bytes functions with it), or let
-    a proxy compress the download. Read THE RISK first either way. (A type
-    that is not in CompressedFileTypes - PNG, ZIP, PDF, WOFF2 ... - is never
-    compressed, marked or not.)
+    frontend gets its <name>_url, <name>_bytes and <name>_stream functions
+    with it), or let a proxy compress the download. Read THE RISK first
+    either way. (A type that is not in CompressedFileTypes - PNG, ZIP, PDF,
+    WOFF2 ... - is never compressed, marked or not, and neither is any
+    answer of a [WireFile(CanSeek = true)] action.)
 
   * Expecting CompressResponses = FileAnswers to compress JSON. It does not,
     on purpose (THE RISK in COMPRESSION), except in a [WireFile] answer;
@@ -4713,6 +5050,11 @@ One backend with three frontend applications (one at the site root, two
 named; one of them split into pieces):
                         https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/samples/ApplicationSplitter
 
+Pictures (the CodeBrix.WebPlatform.WebGpu packages) and sound (the
+CodeBrix.WebPlatform.Audio package) on one shared timeline (the `timeline`
+module), with a self-test of how they meet:
+                        https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/samples/SoundAndPicture
+
 
 QUICK REFERENCE CARD
 ====================
@@ -4751,7 +5093,12 @@ QUICK REFERENCE CARD
     [WireType("T", Import=, With=)]   one value's Rust type
     [WireFile]                        GET action that answers with a file:
                                       <name>_url (address) + <name>_bytes
-                                      (the bytes, Vec<u8>)
+                                      (the bytes, Vec<u8>) + <name>_stream
+                                      (the body in pieces, ByteStream)
+    [WireFile(CanSeek = true)]        ... and its parts may be requested:
+                                      ranges answered (never compressed),
+                                      + <name>_range(.., ByteRange) ->
+                                      FilePart + <name>_stream_from(.., u64)
     [WireIgnore]                      leave out of the generated code
     [WireHub("/api/hubs/x")]          a hub's path; map it with
                                       WireHubAttribute.GetPath(typeof(XHub))
@@ -4830,7 +5177,9 @@ QUICK REFERENCE CARD
     generated::api::<controller>::<action>(..).await -> ApiResult<T>
     generated::api::<controller>::<file>_bytes(..).await -> ApiResult<Vec<u8>>
                                     // a [WireFile] action; <file>_url(..) is
-                                    // its address
+                                    // its address, <file>_stream(..) its body
+                                    // in pieces; with CanSeek <file>_range(..,
+                                    // range) and <file>_stream_from(.., offset)
     generated::hubs::<Hub>::use_hub() / connect() / on_<message>() /
         use_<message>() / <method>(..).await / <stream>(..).next().await
     signalr::use_subscription(|| hub.on_x(..))   handlers may write signals
@@ -4839,6 +5188,11 @@ QUICK REFERENCE CARD
     cause() is for the developer's log; err.is_offline() during maintenance
     api::client::refresh_session() -> RefreshOutcome (Refreshed | Refused |
         Failed(err)): only Refused ends the session
+    a ranged request answered with the whole file: err.is_range_not_supported()
+    a range past the end of the file (416): err.is_range_not_satisfiable()
+    timeline::{clock_provider, audio_provider}() -> Option<Rc<dyn ..>>
+                                    // the shared timeline; None unless an
+                                    // audio package registered itself
 
 ================================================================================
 END OF AGENT-README

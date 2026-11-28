@@ -18,7 +18,9 @@ namespace CodeBrix.WebPlatform.Backend.Internal;
 /// file (the built frontend's are compressed when the frontend is built), never hub traffic,
 /// never <c>text/event-stream</c>, never an answer that
 /// already has a <c>Content-Encoding</c> or a <c>Content-Range</c>. Brotli when the request
-/// prefers it, otherwise gzip, both at their fastest setting, over HTTPS too. The coding is
+/// prefers it, otherwise gzip, both at their fastest setting, over HTTPS too. Never an answer
+/// of an action marked <c>[WireFile(CanSeek = true)]</c> (its parts must be the file's own
+/// bytes), a range answer or not. The coding is
 /// chosen by <see cref="ContentCodings"/>, as for the precompressed files.
 /// </summary>
 internal sealed class PlatformResponseCompressionProvider : IResponseCompressionProvider
@@ -59,13 +61,23 @@ internal sealed class PlatformResponseCompressionProvider : IResponseCompression
         if (context.Items.ContainsKey(FrontendServing.FrontendFileItem)
             || context.Request.Path.StartsWithSegments(PlatformBackendPaths.Hubs, StringComparison.OrdinalIgnoreCase)
             || endpoint?.Metadata.GetMetadata<HubMetadata>() != null
-            || !IsCompressedAnswer(context.Response.ContentType, endpoint?.Metadata.GetMetadata<WireFileAttribute>() != null, _mode, _fileTypes))
+            || !IsCompressedAnswer(context.Response.ContentType, endpoint?.Metadata.GetMetadata<WireFileAttribute>(), _mode, _fileTypes))
         {
             return false;
         }
 
         return _framework.ShouldCompressResponse(context);
     }
+
+    /// <summary>
+    /// Whether an answer is compressed in a mode: an answer of a <c>[WireFile]</c> action whose
+    /// type is JSON or in <paramref name="fileTypes"/> (never <c>text/event-stream</c>), with
+    /// <see cref="ResponseCompression.FileAnswersAndJson"/> also a JSON answer of any action,
+    /// and nothing else. Never an answer of a <c>[WireFile(CanSeek = true)]</c> action, whatever
+    /// its type: its bytes must be the file's own, so that a part asked for later fits.
+    /// </summary>
+    internal static bool IsCompressedAnswer(string contentType, WireFileAttribute wireFile, ResponseCompression mode, MediaTypePatterns fileTypes)
+        => wireFile?.CanSeek != true && IsCompressedAnswer(contentType, wireFile != null, mode, fileTypes);
 
     /// <summary>
     /// Whether an answer is compressed in a mode: an answer of a <c>[WireFile]</c> action whose

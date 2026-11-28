@@ -35,6 +35,10 @@ public class CacheControlAndContentTypeTests
         root.WriteBuilt("light/sky.hdr", "hdr");
         root.WriteBuilt("shaders/draw.wgsl", "fn main() {}");
         root.WriteBuilt("settings.toml", "a = 1");
+        root.WriteBuilt("sounds/track.ogg", "ogg");
+        root.WriteBuilt("sounds/hit.flac", "flac");
+        root.WriteBuilt("sounds/hit.mp3", "mp3");
+        root.WriteBuilt("sounds/hit.wav", "wav");
         root.WriteOwn("own-dxh4e7e6d433fe816da.js", "export const own = 1;");
     }
 
@@ -143,6 +147,10 @@ public class CacheControlAndContentTypeTests
     [InlineData("/models/scene.bin", "application/octet-stream")]
     [InlineData("/light/sky.hdr", "image/vnd.radiance")]
     [InlineData("/shaders/draw.wgsl", "text/wgsl; charset=utf-8")]
+    [InlineData("/sounds/track.ogg", "audio/ogg")]
+    [InlineData("/sounds/hit.flac", "audio/flac")]
+    [InlineData("/sounds/hit.mp3", "audio/mpeg")]
+    [InlineData("/sounds/hit.wav", "audio/wav")]
     public async Task each_file_is_served_with_its_content_type(string path, string expected)
     {
         //Arrange

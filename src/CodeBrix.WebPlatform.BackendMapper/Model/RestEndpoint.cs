@@ -33,8 +33,13 @@ public sealed class RestEndpoint
     public bool RequiresSignIn { get; internal set; }
 
     /// <summary>True when the answer is a file (<c>[WireFile]</c>), not JSON: the generated code gets an
-    /// address builder and a reader of the bytes for it.</summary>
+    /// address builder, a reader of the bytes and a reader of the body in pieces for it.</summary>
     public bool IsFile { get; internal set; }
+
+    /// <summary>True when parts of the file may be requested (<c>[WireFile(CanSeek = true)]</c>): the
+    /// generated code also gets a reader of a part of the file and a reader of the body in pieces from
+    /// an offset. Always false when <see cref="IsFile"/> is false.</summary>
+    public bool CanSeek { get; internal set; }
 
     /// <summary>True when this is the action that renews an expired session
     /// (<c>[WireSessionRefresh]</c>).</summary>

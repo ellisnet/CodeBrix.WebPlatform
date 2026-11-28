@@ -14,6 +14,12 @@
 //!
 //! [`browser`] holds what every platform page needs from the browser and cannot get from Dioxus
 //! under the platform's Content-Security-Policy, the page title above all ([`browser::set_title`]).
+//!
+//! [`timeline`] is the shared timeline pictures and sound follow: the clock and sound provider
+//! traits and the registry through which the platform's family packages (an audio library, a
+//! graphics library) find each other without naming each other. Nothing is registered unless an
+//! application uses such a package, and then nothing else in the platform changes. Like [`dates`],
+//! it is the module of the browser-free types crate, re-exported: one module, one registry.
 
 pub mod api;
 mod app_runtime;
@@ -22,7 +28,7 @@ pub mod query;
 pub mod setup;
 pub mod signalr;
 
-pub use codebrix_webplatform_types::dates;
+pub use codebrix_webplatform_types::{dates, timeline};
 pub use setup::{configure, PlatformConfig};
 
 #[cfg(test)]
@@ -41,5 +47,31 @@ mod tests {
         assert_eq!(serde_json::from_str::<Date>("\"2026-11-17T08:00:00Z\"").unwrap(), date);
         assert!(serde_json::from_str::<Date>("\"17/11/2026\"").is_err());
         assert!(serde_json::from_str::<Date>("20261117").is_err());
+    }
+
+    /// A sound provider that knows no sound.
+    struct Silence;
+
+    impl crate::timeline::AudioProvider for Silence {
+        fn play(&self, _name: &str, _at: f64) -> Option<crate::timeline::SoundId> {
+            None
+        }
+
+        fn stop(&self, _sound: crate::timeline::SoundId, _at: f64) {}
+
+        fn analysis(&self, _at: f64, _request: &crate::timeline::AnalysisRequest) -> Option<crate::timeline::AudioAnalysis> {
+            None
+        }
+    }
+
+    /// The timeline of the shared crate is the types crate's module: a provider registered
+    /// through one path is the one looked up through the other.
+    #[test]
+    fn timeline_is_the_types_crate_and_shares_its_registry() {
+        crate::timeline::register_audio_provider(std::rc::Rc::new(Silence));
+        assert!(codebrix_webplatform_types::timeline::audio_provider().is_some());
+        codebrix_webplatform_types::timeline::unregister_audio_provider();
+        assert!(crate::timeline::audio_provider().is_none());
+        assert!(crate::timeline::clock_provider().is_none());
     }
 }

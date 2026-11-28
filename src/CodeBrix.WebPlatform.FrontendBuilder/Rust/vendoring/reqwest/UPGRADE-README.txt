@@ -15,7 +15,14 @@ patched.
 HOW IT IS USED
 --------------
 The shared crate makes every REST call through it, with `default-features =
-false` and only the `json` feature (../codebrix-webplatform/Cargo.toml).
+false` and only the `json` and `stream` features
+(../codebrix-webplatform/Cargo.toml). `stream` gives a response's body in
+pieces as it arrives (Response::bytes_stream), which the shared crate's
+send_stream and send_stream_from hand on as a ByteStream; in a browser it
+reads the fetch body stream through wasm-streams. The crates `stream` names
+(wasm-streams, futures-util, tokio-util, tokio) were already in the crate
+set's Cargo.lock and in ../vendor when it was switched on, so that changed
+neither; only the shared crate's own Cargo.lock gained their entries.
 Compiled to WebAssembly it has no network stack of its own: it calls the
 browser's fetch, and the browser handles HTTPS and sends the session cookies.
 
@@ -39,6 +46,9 @@ THINGS TO WATCH
   - Leave the default features off: they enable TLS and other native-only
     code that a browser build never uses but that cargo would still resolve
     and vendor.
+  - After an upgrade, check that the new line still offers the `stream`
+    feature and Response::bytes_stream on wasm32 (src/wasm/response.rs), and
+    that the shared crate's Rust tests and its wasm32 check still pass.
 
 ================================================================================
 END OF UPGRADE NOTES

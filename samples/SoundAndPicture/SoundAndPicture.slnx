@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path="MAINTAINER-README.txt" />
+    <File Path="backend/SoundAndPicture.Assets/Sounds/SOUND-FILES.txt" />
+  </Folder>
+  <Folder Name="/Build/">
+    <Project Path="build/SoundAndPicture.BuildFrontend/SoundAndPicture.BuildFrontend.csproj" />
+  </Folder>
+  <Project Path="backend/SoundAndPicture.Api/SoundAndPicture.Api.csproj" />
+  <Project Path="backend/SoundAndPicture.Assets/SoundAndPicture.Assets.csproj" />
+  <Folder Name="/Tests/">
+    <Project Path="tests/SoundAndPicture.Assets.Tests/SoundAndPicture.Assets.Tests.csproj" />
+  </Folder>
+</Solution>

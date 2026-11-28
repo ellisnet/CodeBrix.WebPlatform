@@ -57,7 +57,11 @@ only by `cargo test` here, never in an application. Its Cargo.lock and its
 this repository only. See MAINTAINER-README.txt (TESTING).
 
 The SignalR client's fake hub (src/signalr/testing.rs) is NOT test-only: it is
-part of the crate's API, for applications' own native unit tests.
+part of the crate's API, for applications' own native unit tests. The REST
+client's stand-in server (inside src/api/client.rs) IS test-only; an
+application's tests make a ByteStream of their own with
+ByteStream::from_pieces. The timeline's tests are in the types crate
+(types/src/timeline.rs).
 
 
 THE MAINTAINER TOOL
@@ -161,3 +165,37 @@ third-party material beyond the platform's, so it has no notices file of its
 own. How it is built, run and checked:
 
     samples/ApplicationSplitter/MAINTAINER-README.txt
+
+
+THE SOUNDANDPICTURE SAMPLE APPLICATION
+======================================
+    samples/SoundAndPicture/
+
+The application that uses the platform's graphics packages
+(CodeBrix.WebPlatform.WebGpu and CodeBrix.WebPlatform.WebGpu.Graphics) and its
+sound package (CodeBrix.WebPlatform.Audio) TOGETHER. The two families know
+nothing of each other; they meet only in the shared timeline of the platform's
+types crate (`codebrix_webplatform::timeline`): the audio engine registers
+itself there as the clock and sound provider, the canvas clock follows it and
+one clock, chosen by the application, controls it. ONE backend (the sound
+files: short FLAC sounds whole, an Ogg/Vorbis track from a
+[WireFile(CanSeek = true)] action), ONE build program (it registers the
+graphics bundles and the audio bundle) and ONE frontend application with a
+page for each thing the pair must show: one timeline (pause, resume, seek and
+speed of the controlling clock move picture and sound together), a visualizer
+layer drawing the streamed music's analysis from its frame, sounds started at
+a clock's named points, a sound source placed from the scene's camera every
+frame, the picture before the first click, and a page with graphics only (no
+engine made). Its self-test (?selftest) checks all of it with numbers in a
+browser, without a person.
+
+Like the other samples it is a CONSUMING APPLICATION: it has its own solution
+(samples/SoundAndPicture/SoundAndPicture.slnx), is NOT referenced by
+CodeBrix.WebPlatform.slnx, consumes the libraries as NuGet packages, and is
+not checked by the licence gate. Its sound files are its own work (the ffmpeg
+command of each is in backend/SoundAndPicture.Assets/Sounds/SOUND-FILES.txt)
+and its pictures are shapes drawn in code, so it has no notices file of its
+own; the site serves the notices of the crates compiled into it. How it is
+built, run and checked:
+
+    samples/SoundAndPicture/MAINTAINER-README.txt

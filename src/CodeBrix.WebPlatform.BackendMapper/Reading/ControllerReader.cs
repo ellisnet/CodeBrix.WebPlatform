@@ -86,12 +86,12 @@ internal sealed class ControllerReader
                 continue;
             }
 
-            var generatedNames = GeneratedFunctionNames(baseName, endpoint.IsFile);
+            var generatedNames = GeneratedFunctionNames(baseName, endpoint.IsFile, endpoint.CanSeek);
             var clash = generatedNames.FirstOrDefault(functionNames.Contains);
             if (clash != null)
             {
                 _context.Problem($"{type.Name}.{method.Name}",
-                    $"the generated function '{clash}' would have the same name as one generated for another action of this controller (a [WireFile] action gets '<name>_url' and '<name>_bytes' beside its own name). Rename one of the actions.");
+                    $"the generated function '{clash}' would have the same name as one generated for another action of this controller (a [WireFile] action gets '<name>_url', '<name>_bytes' and '<name>_stream' beside its own name, and with CanSeek also '<name>_range' and '<name>_stream_from'). Rename one of the actions.");
                 continue;
             }
 
@@ -102,12 +102,25 @@ internal sealed class ControllerReader
         return controller;
     }
 
-    /// <summary>The names an action takes among the generated functions of its controller: its own, and for a
-    /// <c>[WireFile]</c> action also the address builder (<c>_url</c>) and the reader of the bytes (<c>_bytes</c>).</summary>
-    private static List<string> GeneratedFunctionNames(string baseName, bool isFile)
-        => isFile
-            ? new List<string> { baseName, baseName + "_url", baseName + "_bytes" }
-            : new List<string> { baseName };
+    /// <summary>The names an action takes among the generated functions of its controller: its own; for a
+    /// <c>[WireFile]</c> action also the address builder (<c>_url</c>), the reader of the bytes (<c>_bytes</c>)
+    /// and the reader of the body in pieces (<c>_stream</c>); and with <c>CanSeek</c> also the reader of a part
+    /// (<c>_range</c>) and the reader of the body in pieces from an offset (<c>_stream_from</c>).</summary>
+    private static List<string> GeneratedFunctionNames(string baseName, bool isFile, bool canSeek)
+    {
+        var names = new List<string> { baseName };
+        if (isFile)
+        {
+            names.AddRange(new[] { baseName + "_url", baseName + "_bytes", baseName + "_stream" });
+        }
+
+        if (canSeek)
+        {
+            names.AddRange(new[] { baseName + "_range", baseName + "_stream_from" });
+        }
+
+        return names;
+    }
 
     /// <summary>The method name a generated function is named after: without an <c>Async</c> suffix.</summary>
     internal static string FunctionBaseName(string methodName)
@@ -443,9 +456,11 @@ internal sealed class ControllerReader
     private void ReadResponse(RestEndpoint endpoint, Type type, MethodInfo method, string location,
         IList<CustomAttributeData> attributes, List<CustomAttributeData> classAttributes)
     {
-        if (Attributes.Has(attributes, KnownNames.WireFile))
+        var wireFile = Attributes.Find(attributes, KnownNames.WireFile);
+        if (wireFile != null)
         {
             endpoint.IsFile = true;
+            endpoint.CanSeek = Attributes.Named(wireFile, "CanSeek") is true;
             endpoint.SuccessStatus = 200;
             if (endpoint.HttpMethod != "GET")
             {

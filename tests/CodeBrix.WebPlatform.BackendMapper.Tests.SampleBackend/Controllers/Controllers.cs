@@ -63,6 +63,22 @@ public sealed class WidgetsController : SampleControllerBase
     [AllowAnonymous]
     public IActionResult Picture(Guid id) => throw new NotSupportedException();
 
+    [HttpGet("{id:guid}/track.ogg")]
+    [WireFile(CanSeek = true)]
+    public IActionResult Track(Guid id) => throw new NotSupportedException();
+
+    [HttpGet("excerpt.ogg")]
+    [WireFile(CanSeek = true)]
+    [AllowAnonymous]
+    public IActionResult Excerpt([FromQuery] int? offset) => throw new NotSupportedException();
+
+    [HttpGet("{id:guid}/file-parts")]
+    public ActionResult<List<FilePart>> FileParts(Guid id) => throw new NotSupportedException();
+
+    [HttpPost("{id:guid}/measure")]
+    [ProducesResponseType(typeof(ByteStream), 200)]
+    public IActionResult Measure(Guid id, [FromBody] ByteRange range) => throw new NotSupportedException();
+
     [HttpGet("/status")]
     [AllowAnonymous]
     public ActionResult<Dictionary<string, string>> Status() => throw new NotSupportedException();

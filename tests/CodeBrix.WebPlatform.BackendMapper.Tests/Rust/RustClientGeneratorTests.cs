@@ -179,6 +179,139 @@ public class RustClientGeneratorTests
     }
 
     [Fact]
+    public void Generate_writes_a_stream_reader_beside_the_bytes_reader_of_every_file_endpoint()
+    {
+        //Act
+        var api = File("api.rs");
+
+        //Assert
+        api.Should().Contain("        client::send_bytes(Method::GET, &format!(\"/api/Widgets/export.csv{}\", query_string), None, Auth::Session).await\n    }\n\n    /// `GET /api/Widgets/export.csv` (needs sign-in), the file's body in pieces as they arrive.\n    pub async fn export_stream(from: Option<Date>, label: &str) -> ApiResult<client::ByteStream> {\n        let query_string = QueryString::new().push_opt(\"from\", from).push(\"label\", label).build();\n        client::send_stream(Method::GET, &format!(\"/api/Widgets/export.csv{}\", query_string), None, Auth::Session).await\n    }");
+        api.Should().Contain("    pub async fn manual_stream() -> ApiResult<client::ByteStream> {\n        client::send_stream(Method::GET, \"/api/Widgets/manual.pdf\", None, Auth::Session).await\n    }");
+        api.Should().Contain("    /// `GET /api/Widgets/{id}/picture.png` (open to everyone), the file's body in pieces as they arrive.\n    pub async fn picture_stream(id: &str) -> ApiResult<client::ByteStream> {\n        client::send_stream(Method::GET, &format!(\"/api/Widgets/{}/picture.png\", encode(id)), None, Auth::Public).await\n    }");
+        api.Should().Contain("    pub async fn track_stream(id: &str) -> ApiResult<client::ByteStream> {");
+    }
+
+    [Fact]
+    public void Generate_writes_the_part_and_offset_readers_only_for_a_file_endpoint_that_can_seek()
+    {
+        //Act
+        var api = File("api.rs");
+
+        //Assert
+        api.Should().Contain("    pub async fn track_range(id: &str, range: client::ByteRange) -> ApiResult<client::FilePart> {");
+        api.Should().Contain("    pub async fn track_stream_from(id: &str, offset: u64) -> ApiResult<client::ByteStream> {");
+        api.Should().NotContain("export_range");
+        api.Should().NotContain("export_stream_from");
+        api.Should().NotContain("manual_range");
+        api.Should().NotContain("picture_range");
+        api.Should().NotContain("picture_stream_from");
+        api.Should().NotContain("pub async fn list_stream");
+        api.Should().NotContain("send_stream(Method::POST");
+    }
+
+    [Fact]
+    public void Generate_writes_every_function_of_a_file_endpoint_that_can_seek_in_order()
+    {
+        //Act
+        var api = File("api.rs");
+
+        //Assert
+        api.Should().Contain(
+            "    /// The address of `GET /api/Widgets/{id}/track.ogg` (needs sign-in), a file for the browser to fetch.\n"
+            + "    pub fn track_url(id: &str) -> String {\n"
+            + "        format!(\"/api/Widgets/{}/track.ogg\", encode(id))\n"
+            + "    }\n"
+            + "\n"
+            + "    /// `GET /api/Widgets/{id}/track.ogg` (needs sign-in), the file read as bytes.\n"
+            + "    pub async fn track_bytes(id: &str) -> ApiResult<Vec<u8>> {\n"
+            + "        client::send_bytes(Method::GET, &format!(\"/api/Widgets/{}/track.ogg\", encode(id)), None, Auth::Session).await\n"
+            + "    }\n"
+            + "\n"
+            + "    /// `GET /api/Widgets/{id}/track.ogg` (needs sign-in), the file's body in pieces as they arrive.\n"
+            + "    pub async fn track_stream(id: &str) -> ApiResult<client::ByteStream> {\n"
+            + "        client::send_stream(Method::GET, &format!(\"/api/Widgets/{}/track.ogg\", encode(id)), None, Auth::Session).await\n"
+            + "    }\n"
+            + "\n"
+            + "    /// `GET /api/Widgets/{id}/track.ogg` (needs sign-in), a part of the file, with where it sits and the size of the whole file.\n"
+            + "    pub async fn track_range(id: &str, range: client::ByteRange) -> ApiResult<client::FilePart> {\n"
+            + "        client::send_range(Method::GET, &format!(\"/api/Widgets/{}/track.ogg\", encode(id)), None, Auth::Session, range).await\n"
+            + "    }\n"
+            + "\n"
+            + "    /// `GET /api/Widgets/{id}/track.ogg` (needs sign-in), the file's body in pieces from a byte offset to its end.\n"
+            + "    pub async fn track_stream_from(id: &str, offset: u64) -> ApiResult<client::ByteStream> {\n"
+            + "        client::send_stream_from(Method::GET, &format!(\"/api/Widgets/{}/track.ogg\", encode(id)), None, Auth::Session, offset).await\n"
+            + "    }\n");
+    }
+
+    [Fact]
+    public void Generate_gives_the_part_and_offset_arguments_names_no_value_of_the_endpoint_has()
+    {
+        //Act
+        var api = File("api.rs");
+
+        //Assert
+        api.Should().Contain("    pub async fn excerpt_range(offset: Option<i32>, range: client::ByteRange) -> ApiResult<client::FilePart> {\n        let query_string = QueryString::new().push_opt(\"offset\", offset).build();\n        client::send_range(Method::GET, &format!(\"/api/Widgets/excerpt.ogg{}\", query_string), None, Auth::Public, range).await\n    }");
+        api.Should().Contain("    pub async fn excerpt_stream_from(offset: Option<i32>, offset_2: u64) -> ApiResult<client::ByteStream> {\n        let query_string = QueryString::new().push_opt(\"offset\", offset).build();\n        client::send_stream_from(Method::GET, &format!(\"/api/Widgets/excerpt.ogg{}\", query_string), None, Auth::Public, offset_2).await\n    }");
+    }
+
+    [Fact]
+    public void Generate_imports_from_the_client_only_the_module_and_the_names_it_always_imported()
+    {
+        //Act
+        var api = File("api.rs");
+
+        //Assert
+        api.Should().Contain("use codebrix_webplatform::api::client::{self, Auth, Method};\n");
+        api.Should().NotContain("use codebrix_webplatform::api::client::{self, Auth, B");
+        api.Should().NotContain("FilePart, Method");
+    }
+
+    [Fact]
+    public void Generate_keeps_contract_types_named_like_the_client_file_types_apart_from_them()
+    {
+        //Act
+        var api = File("api.rs");
+        var models = File("models.rs");
+
+        //Assert
+        models.Should().Contain("pub struct FilePart {\n    pub label: String,\n    pub index: i32,\n}");
+        models.Should().Contain("pub struct ByteRange {\n    pub first: i64,\n    pub last: i64,\n}");
+        models.Should().Contain("pub struct ByteStream {\n    pub name: String,\n    pub length: i64,\n}");
+        api.Should().Contain("    pub async fn file_parts(id: &str) -> ApiResult<Vec<FilePart>> {");
+        api.Should().Contain("    pub async fn measure(id: &str, range: &ByteRange) -> ApiResult<ByteStream> {");
+        api.Should().Contain("    pub async fn track_range(id: &str, range: client::ByteRange) -> ApiResult<client::FilePart> {");
+        api.Should().Contain("    pub async fn track_stream(id: &str) -> ApiResult<client::ByteStream> {");
+        api.Should().Contain("    pub async fn track_stream_from(id: &str, offset: u64) -> ApiResult<client::ByteStream> {");
+    }
+
+    [Fact]
+    public void Generate_imports_the_same_client_names_with_and_without_file_endpoints()
+    {
+        //Arrange
+        static BackendMap MapWith(bool isFile)
+        {
+            var controller = new RestController("Reports", "App.Controllers.ReportsController");
+            var endpoint = new RestEndpoint("Report", "GET", "/api/reports/report.csv") { IsFile = isFile, SuccessStatus = 200 };
+            endpoint.RouteList.Add(new RouteSegment("/api/reports/report.csv", false));
+            controller.EndpointList.Add(endpoint);
+            var map = new BackendMap("App");
+            map.ControllerList.Add(controller);
+            return map;
+        }
+
+        //Act
+        var files = RustClientGenerator.Generate(MapWith(isFile: true)).Single(f => f.RelativePath == "api.rs").Content;
+        var json = RustClientGenerator.Generate(MapWith(isFile: false)).Single(f => f.RelativePath == "api.rs").Content;
+
+        //Assert
+        files.Should().Contain("use codebrix_webplatform::api::client::{self, Auth, Method};\n");
+        files.Should().Contain("    pub async fn report_stream() -> ApiResult<client::ByteStream> {");
+        files.Should().NotContain("report_range");
+        json.Should().Contain("use codebrix_webplatform::api::client::{self, Auth, Method};\n");
+        json.Should().NotContain("ByteStream");
+    }
+
+    [Fact]
     public void Generate_writes_no_bytes_reader_for_an_endpoint_that_answers_json()
     {
         //Act

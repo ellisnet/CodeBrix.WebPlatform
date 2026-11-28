@@ -74,8 +74,11 @@ public sealed class PlatformBackendOptions
     /// additions: <c>.wasm</c> <c>application/wasm</c>, <c>.ttf</c> <c>font/ttf</c>, <c>.otf</c>
     /// <c>font/otf</c>, <c>.hdr</c> <c>image/vnd.radiance</c>, <c>.glb</c>
     /// <c>model/gltf-binary</c>, <c>.gltf</c> <c>model/gltf+json</c>, <c>.wgsl</c>
-    /// <c>text/wgsl</c> (<c>.bin</c> is <c>application/octet-stream</c> in ASP.NET Core's
-    /// table). A <c>text/</c> type without a charset is served with <c>; charset=utf-8</c>
+    /// <c>text/wgsl</c>, <c>.ogg</c> <c>audio/ogg</c> (Ogg/Vorbis sound, RFC 5334; ASP.NET Core's
+    /// table says <c>video/ogg</c>), <c>.flac</c> <c>audio/flac</c> (<c>.bin</c> is
+    /// <c>application/octet-stream</c>, <c>.oga</c> <c>audio/ogg</c>, <c>.mp3</c>
+    /// <c>audio/mpeg</c> and <c>.wav</c> <c>audio/wav</c> in ASP.NET Core's table). A
+    /// <c>text/</c> type without a charset is served with <c>; charset=utf-8</c>
     /// added. Change it in the options call; it is read once, by the pipeline call.
     /// </summary>
     public IDictionary<string, string> StaticFileContentTypes { get; } = CreateStaticFileContentTypes();
@@ -211,6 +214,8 @@ public sealed class PlatformBackendOptions
             [".glb"] = "model/gltf-binary",
             [".gltf"] = "model/gltf+json",
             [".wgsl"] = "text/wgsl",
+            [".ogg"] = "audio/ogg",
+            [".flac"] = "audio/flac",
         };
         table.TryAdd(".bin", "application/octet-stream");
         return table;

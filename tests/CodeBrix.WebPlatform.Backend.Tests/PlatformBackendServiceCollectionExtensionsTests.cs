@@ -79,6 +79,32 @@ public class PlatformBackendServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void the_filter_that_answers_ranges_of_seekable_files_is_added_once_whether_AddControllers_comes_before_or_after()
+    {
+        //Arrange
+        using var after = Provider(services =>
+        {
+            services.AddPlatformBackend();
+            services.AddPlatformBackend();
+            services.AddControllers();
+        });
+        using var before = Provider(services =>
+        {
+            services.AddControllers();
+            services.AddPlatformBackend();
+        });
+
+        //Act
+        var filtersAfter = after.GetRequiredService<IOptions<MvcOptions>>().Value.Filters;
+        var filtersBefore = before.GetRequiredService<IOptions<MvcOptions>>().Value.Filters;
+
+        //Assert
+        filtersAfter.OfType<SeekableFileResultFilter>().Should().ContainSingle();
+        filtersBefore.OfType<SeekableFileResultFilter>().Should().ContainSingle();
+        filtersAfter.OfType<SeekableFileResultFilter>().Single().Order.Should().Be(int.MaxValue);
+    }
+
+    [Fact]
     public void switched_off_pieces_leave_the_mvc_settings_alone()
     {
         //Arrange

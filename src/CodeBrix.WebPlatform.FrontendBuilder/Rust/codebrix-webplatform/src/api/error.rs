@@ -8,6 +8,9 @@ use std::error::Error;
 
 use serde::Deserialize;
 
+/// The problem code of [`ApiError::is_range_not_supported`].
+const RANGE_NOT_SUPPORTED: &str = "range_not_supported";
+
 /// The standard error body (`application/problem+json`), read leniently.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +102,22 @@ impl ApiError {
         }
     }
 
+    /// The error of a ranged request ([`send_range`](crate::api::client::send_range),
+    /// [`send_stream_from`](crate::api::client::send_stream_from)) whose success answer is not
+    /// the part asked for (206 Partial Content) but, as a rule, the whole file (200): the server,
+    /// or the backend action, does not answer range requests (an action must be marked
+    /// `[WireFile(CanSeek = true)]`). A [`Problem`](ApiError::Problem) with the answer's own
+    /// status and the code "range_not_supported"; [`is_range_not_supported`](ApiError::is_range_not_supported)
+    /// tells it apart.
+    pub(crate) fn range_not_supported(status: u16) -> ApiError {
+        ApiError::Problem {
+            status,
+            title: "The server cannot send part of this file.".to_string(),
+            code: RANGE_NOT_SUPPORTED.to_string(),
+            errors: BTreeMap::new(),
+        }
+    }
+
     /// A sentence fit to show the user.
     pub fn message(&self) -> String {
         match self {
@@ -151,6 +170,21 @@ impl ApiError {
     /// front of the backend, for example) is not this; it is an ordinary server error.
     pub fn is_offline(&self) -> bool {
         self.code() == "offline"
+    }
+
+    /// Whether a ranged request failed because the server sent the whole file (or another
+    /// success that is not 206 Partial Content) instead of the part asked for: the code
+    /// "range_not_supported". [`status`](ApiError::status) is then the answer's status, a 2xx.
+    pub fn is_range_not_supported(&self) -> bool {
+        self.code() == RANGE_NOT_SUPPORTED
+    }
+
+    /// Whether a ranged request asked for bytes the file does not have: the server's 416 Range
+    /// Not Satisfiable (a range that begins at or beyond the end of the file). Told by the status
+    /// alone, whatever code the problem body carries (the platform's backend answers 416 with the
+    /// code "validation_failed").
+    pub fn is_range_not_satisfiable(&self) -> bool {
+        self.status() == Some(416)
     }
 
     /// The first message for `field` (camelCase; matched without regard to case).
@@ -383,6 +417,34 @@ mod tests {
         assert!(!ApiError::Network { cause: "offline".to_string() }.is_offline());
         assert!(!ApiError::NotSent { cause: "offline".to_string() }.is_offline());
         assert!(!ApiError::from_response(404, "").is_offline());
+    }
+
+    #[test]
+    fn a_whole_file_instead_of_a_part_is_range_not_supported_with_the_answer_status() {
+        let error = ApiError::range_not_supported(200);
+        assert!(error.is_range_not_supported());
+        assert_eq!(error.code(), "range_not_supported");
+        assert_eq!(error.status(), Some(200));
+        assert_eq!(error.message(), "The server cannot send part of this file.");
+        assert_eq!(error.cause(), None);
+        assert!(!error.is_not_found() && !error.is_offline());
+    }
+
+    #[test]
+    fn a_416_is_range_not_satisfiable_whatever_its_code() {
+        let body = r#"{"title":"The requested range is not in the file.","status":416,"code":"validation_failed"}"#;
+        assert!(ApiError::from_response(416, body).is_range_not_satisfiable());
+        assert!(ApiError::from_response(416, "").is_range_not_satisfiable());
+        assert!(!ApiError::from_response(400, r#"{"title":"Wrong.","status":400,"code":"validation_failed"}"#).is_range_not_satisfiable());
+        assert!(!ApiError::range_not_supported(200).is_range_not_satisfiable());
+        assert!(!ApiError::Decode.is_range_not_satisfiable());
+    }
+
+    #[test]
+    fn no_other_error_is_range_not_supported() {
+        assert!(!ApiError::from_response(416, "").is_range_not_supported());
+        assert!(!ApiError::Decode.is_range_not_supported());
+        assert!(!ApiError::Network { cause: "range_not_supported".to_string() }.is_range_not_supported());
     }
 
     #[test]

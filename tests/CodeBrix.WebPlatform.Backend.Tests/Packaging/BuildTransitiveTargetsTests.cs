@@ -11,7 +11,8 @@ namespace CodeBrix.WebPlatform.Backend.Tests.Packaging;
 /// <summary>
 /// The package's buildTransitive targets file names the folder the backend serves the built
 /// frontend from (BuiltFrontend.FolderName), copies all of it but its .gitignore into the build
-/// and publish output in the same layout, and keeps it out of the SDK's default items.
+/// and publish output in the same layout (whenever a file differs, not only when it is newer),
+/// and keeps it out of the SDK's default items.
 /// </summary>
 public class BuildTransitiveTargetsTests
 {
@@ -31,8 +32,8 @@ public class BuildTransitiveTargetsTests
         item.Attribute("Include").Value.Should().Be("$(MSBuildProjectDirectory)/" + BuiltFrontend.FolderName + "/**/*");
         item.Attribute("Exclude").Value.Should().Be("$(MSBuildProjectDirectory)/" + BuiltFrontend.FolderName + "/.gitignore");
         item.Attribute("Link").Value.Should().Be(BuiltFrontend.FolderName + "/%(RecursiveDir)%(Filename)%(Extension)");
-        item.Attribute("CopyToOutputDirectory").Value.Should().Be("PreserveNewest");
-        item.Attribute("CopyToPublishDirectory").Value.Should().Be("PreserveNewest");
+        item.Attribute("CopyToOutputDirectory").Value.Should().Be("IfDifferent", "a file the frontend build replaced with an older one must still be copied");
+        item.Attribute("CopyToPublishDirectory").Value.Should().Be("IfDifferent", "a file the frontend build replaced with an older one must still be copied");
     }
 
     [Fact]

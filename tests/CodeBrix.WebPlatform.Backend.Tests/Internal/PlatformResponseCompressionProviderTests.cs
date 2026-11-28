@@ -1,4 +1,5 @@
 using CodeBrix.WebPlatform.Backend.Internal;
+using CodeBrix.WebPlatform.Core.Mapping;
 using SilverAssertions;
 using Xunit;
 
@@ -44,6 +45,23 @@ public class PlatformResponseCompressionProviderTests
     [InlineData(null, false)]
     public void IsCompressedAnswer_with_FileAnswers_takes_a_WireFile_answer_unless_its_type_is_compressed_already(string contentType, bool expected)
         => PlatformResponseCompressionProvider.IsCompressedAnswer(contentType, true, ResponseCompression.FileAnswers, Defaults).Should().Be(expected);
+
+    [Theory]
+    [InlineData("text/csv", ResponseCompression.FileAnswers)]
+    [InlineData("application/octet-stream", ResponseCompression.FileAnswers)]
+    [InlineData("application/json", ResponseCompression.FileAnswers)]
+    [InlineData("application/octet-stream", ResponseCompression.FileAnswersAndJson)]
+    [InlineData("application/problem+json", ResponseCompression.FileAnswersAndJson)]
+    public void IsCompressedAnswer_takes_nothing_from_an_action_whose_file_can_seek(string contentType, ResponseCompression mode)
+    {
+        //Act
+        var seekable = PlatformResponseCompressionProvider.IsCompressedAnswer(contentType, new WireFileAttribute { CanSeek = true }, mode, Defaults);
+        var whole = PlatformResponseCompressionProvider.IsCompressedAnswer(contentType, new WireFileAttribute(), mode, Defaults);
+
+        //Assert
+        seekable.Should().BeFalse();
+        whole.Should().BeTrue();
+    }
 
     [Theory]
     [InlineData("text/csv")]

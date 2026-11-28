@@ -10,9 +10,10 @@ how it builds, how it is tested, how it is packaged, how the third-party code
 it carries is kept and checked, and the conventions the source follows.
 
 Each sample application has a maintainer file of its own:
-samples/WorkSite/MAINTAINER-README.txt and
-samples/ApplicationSplitter/MAINTAINER-README.txt. Read the sample's when you
-are changing it.
+samples/WorkSite/MAINTAINER-README.txt,
+samples/ApplicationSplitter/MAINTAINER-README.txt and
+samples/SoundAndPicture/MAINTAINER-README.txt. Read the sample's when you are
+changing it.
 
 SETTING UP A MACHINE to build, test or package this repository - Linux,
 macOS or Windows: BUILD MACHINES (just before BUILDING) says what to install,
@@ -211,9 +212,12 @@ REPOSITORY LAYOUT
                                              marker resolver, the
                                              precompressed-file answer, the
                                              Accept-Encoding reading
-                                             (ContentCodings) and the rules
+                                             (ContentCodings), the rules
                                              of the response compression
-                                             (MediaTypePatterns)
+                                             (MediaTypePatterns) and the MVC
+                                             result filter that answers
+                                             ranges for CanSeek files
+                                             (SeekableFileResultFilter)
       buildTransitive/                       the targets file that carries
                                              frontend-built/ into a backend's
                                              build and publish output
@@ -294,7 +298,10 @@ REPOSITORY LAYOUT
         Cargo.toml, src/                       embedded in the assembly
         types/                                 its browser-free types crate
                                                (codebrix-webplatform-types:
-                                               the calendar date; serde only),
+                                               the calendar date and the
+                                               shared timeline - the clock
+                                               and sound provider traits and
+                                               their registry; serde only),
                                                embedded with it
         Cargo.lock, .cargo/, target/           NOT embedded: for `cargo test`
                                                in this repository only
@@ -378,6 +385,12 @@ REPOSITORY LAYOUT
                                              its own solution and maintainer
                                              file (no notices file: nothing
                                              third-party of its own)
+    samples/SoundAndPicture/                 the sample of the graphics and
+                                             sound packages of the family on
+                                             one shared timeline, with its
+                                             self-test; its own solution and
+                                             maintainer file (no notices file:
+                                             nothing third-party of its own)
 
     CodeBrix.WebPlatform.slnx                the solution: the packable
                                              projects, the maintainer tool,
@@ -541,15 +554,24 @@ Rust/notices/THIRD-PARTY-NOTICES-PlatformCrates.txt are None items that are
 packed under tools/frontend-crates/ and copied to the output folder as
 frontend-crates/ (so a project reference - the tests, the maintainer tool -
 gets them as well); in a consuming project, the package's buildTransitive
-targets file does that copy. PlatformCrates looks for
+targets file does that copy, with CopyToOutputDirectory IfDifferent - not
+PreserveNewest, which would keep the newer archive of a later package when a
+program moves to an OLDER version (back from an unpublished build), so that
+the program would name one version and carry another. IfDifferent compares
+size and time and the copy keeps the file's time, so a build with nothing
+changed copies nothing. PlatformCrates looks for
 <application base folder>/frontend-crates/platform-crates.zip: that folder
 name is a contract. Rust/vendor is in DefaultItemExcludes, so its files are
 never project items.
 
 THE HOST-TOOLS PACKAGES pack native_libraries/<rid>/ (the *.provenance.txt
 files excepted) under tools/frontend-tools/<rid>/ and copy it to
-frontend-tools/<rid>/ the same two ways. A platform whose programs have not
-been built yet packs its small assembly only.
+frontend-tools/<rid>/ the same two ways (the buildTransitive targets with
+IfDifferent, for the same reason). A platform whose programs have not been
+built yet packs its small assembly only. The Backend package's
+buildTransitive targets copy frontend-built/ into the build and publish
+output with IfDifferent too: a file the frontend build replaced with an older
+one is still copied.
 
 The Backend project references Core, the ASP.NET Core shared framework
 (a FrameworkReference) and CodeBrix.TomlParse (from nuget.org), which reads
@@ -664,7 +686,11 @@ The generated Rust is checked as text in RustClientGeneratorTests. That it
 COMPILES is proved by the samples, whose frontends are built from it: once
 a change to the templates or to ViewBuilder is published, build WorkSite on
 the published packages (THE SAMPLES' PACKAGES; see the WorkSite maintainer
-file).
+file). The SoundAndPicture sample calls <name>_bytes, <name>_range and
+<name>_stream_from (its backend has a CanSeek action) and compiles every file
+function of its two [WireFile] actions; the whole mechanism, <name>_stream
+answered for itself and the edge cases among it, is also compiled and run by
+hand (FILES WHOSE PARTS MAY BE REQUESTED: THE MECHANISM, PROVED BY HAND).
 
 HOW THE BACKEND LIBRARY IS TESTED. Backend.Tests starts real ASP.NET Core
 hosts in a test server (Microsoft.AspNetCore.TestHost) over
@@ -685,6 +711,7 @@ Internal/HashedFileNamesTests.cs dx's hashed names;
 Internal/HubOriginMiddlewareTests.cs and Plumbing/AdditionalHubOriginsTests.cs
 the hub Origin check with its extra origins; Plumbing/QueryBindingTests.cs
 how ASP.NET Core binds an empty query value (as null);
+Plumbing/SeekableFileTests.cs the range answers of CanSeek files;
 PlatformBackendOptionsTests.cs the option defaults; and
 Packaging/BuildTransitiveTargetsTests.cs checks the targets file against
 BuiltFrontend.FolderName. THE PUBLISH TARGETS are proved by hand when they
@@ -784,9 +811,18 @@ plain `cargo test` does not run its tests; it has no dev-dependencies, which
 The native `cargo test` runs the SignalR client against its fake hub (the
 same connection logic as in the browser, with a virtual clock) and creates
 Dioxus VirtualDoms to prove that handlers and the session refresh run inside
-the application's runtime. The wasm32 check is the only build of the browser
-transport (signalr/web.rs) here; it is exercised for real by the WorkSite
-sample in a browser.
+the application's runtime. The REST client's file functions (send_stream,
+send_range, send_stream_from) are tested through a stand-in server inside
+api/client.rs (test builds only: send_once takes the next queued answer, a
+status, headers and a body in pieces, and records the request's Range header
+and cache mode), so everything after the transport - the refresh-and-retry
+rule, errors settled before a stream, the 206 / Content-Range rules and the
+pieces - runs as in the browser. The types crate's tests cover the
+timeline's registry (`-p codebrix-webplatform-types`). The wasm32 check is
+the only build of the browser transport (signalr/web.rs, and reqwest's fetch
+body stream behind ByteStream) here; the SignalR side is exercised for real
+by the WorkSite sample in a browser, the file functions by the by-hand
+browser check in FILES WHOSE PARTS MAY BE REQUESTED: THE MECHANISM.
 
 These need Rust with the wasm32-unknown-unknown target. The crate's
 dependencies come from the platform's crates: the .cargo folder beside the
@@ -864,8 +900,10 @@ below /api/hubs or with HubMetadata; an answer IsCompressedAnswer does not
 take for the mode. That decision reads the matched endpoint's metadata per
 request: an answer of an action carrying Core's WireFileAttribute is taken
 when its type matches CompressedFileTypes (Internal/MediaTypePatterns) or is
-JSON (text/event-stream never); the JSON answers of any other action only
-with FileAnswersAndJson; nothing else. It then defers to the framework's
+JSON (text/event-stream never), unless the attribute's CanSeek is true
+(such an answer is never taken, whole file or part); the JSON answers of
+any other action only with FileAnswersAndJson; nothing else. It then
+defers to the framework's
 ResponseCompressionProvider (EnableForHttps, MimeTypes "*/*") for the HTTPS
 opt-out feature,
 Content-Range and an existing Content-Encoding.
@@ -882,8 +920,102 @@ two modes, the exclusions, a hub connecting over a WebSocket),
 Internal/ContentCodingsTests.cs, PlatformResponseCompressionProviderTests.cs
 and the copy cases in ManifestHidingFileProviderTests.cs. The fixture
 backend's FilesController holds the file answers, with and without
-[WireFile]. In a browser:
+[WireFile], and with CanSeek. In a browser:
 the ApplicationSplitter sample (its maintainer file).
+
+
+FILES WHOSE PARTS MAY BE REQUESTED: THE MECHANISM
+=================================================
+(consumer view: AGENT-README.txt, FILES WHOSE PARTS MAY BE REQUESTED)
+
+AddPlatformBackend adds Internal/SeekableFileResultFilter to MvcOptions.Filters
+in a PostConfigure (once, like the rest of its registration, and whatever the
+order of AddControllers). It is an IAsyncAlwaysRunResultFilter with Order
+int.MaxValue, so it runs for every result, last, and sees the result that is
+executed. When the result is a FileResult and the action's EndpointMetadata
+carries a WireFileAttribute with CanSeek, it sets EnableRangeProcessing; the
+range answers themselves (Accept-Ranges, 206, Content-Range, the last-N and
+open-ended forms, If-Range against the result's EntityTag / LastModified)
+are ASP.NET Core's own FileResultExecutorBase. One correction after the
+result has executed: the framework refuses an unsatisfiable range with a
+bodiless 416 that still carries the file's Content-Type (and a
+Content-Length of 0), which UseStatusCodePages leaves alone; the filter
+clears both while the answer has not started, so ApiStatusCodePages gives it
+the standard body (ApiProblems.ForStatus(416)). The Content-Range
+(bytes */<size>) stays. PlatformResponseCompressionProvider never compresses
+an answer of a CanSeek action (see above). The mapper reads CanSeek as a
+named argument (ControllerReader.ReadResponse) into RestEndpoint.CanSeek;
+ViewBuilder fills FunctionView's Stream*, Range* and StreamFrom* fields, and
+Templates/api.sbn writes <name>_stream for every file endpoint and
+<name>_range / <name>_stream_from for a CanSeek one, calling
+client::send_stream / send_range / send_stream_from. The client's types are
+written THROUGH THE MODULE (client::ByteStream, client::ByteRange,
+client::FilePart) and never imported by name: an explicit import would
+shadow the glob import of the models (`use super::models::*`), so a contract
+type of the same name would mean the client's type and the generated code
+would not compile. api.rs imports `client::{self, Auth, Method}`, as it did
+before the file functions existed. SampleBackend carries contract types
+named FilePart, ByteRange and ByteStream, used in the same controller as a
+CanSeek action, to keep it so (RustClientGeneratorTests checks the text, the
+by-hand check below compiles it).
+
+THE TESTS. Backend.Tests/Plumbing/SeekableFileTests.cs over the fixture's
+FilesController (bytes with an ETag, a seekable stream, a file on disk, a
+CanSeek action of a compressed type): every range form, the size of the
+whole file, 416 with the problem body, a non-CanSeek action ignoring Range,
+If-Range with an ETag and with Last-Modified, never compressed;
+PlatformBackendServiceCollectionExtensionsTests.cs the filter's
+registration; PlatformResponseCompressionProviderTests.cs the CanSeek
+refusal. BackendMapper.Tests: the CanSeek actions of SampleBackend
+(BackendMapperTests, RustClientGeneratorTests, which check the generated
+text) and the reserved-name clashes of BrokenBackend. The generated Rust is
+compiled only inside a materialized application, against the shared crate's
+client functions.
+
+PROVED BY HAND, when the template's file functions, ViewBuilder's file
+fields or the client's file functions change (the SoundAndPicture sample
+uses only the common cases), in
+a scratch folder OUTSIDE the repository, made like the samples and built on
+packages of ONE Release build consumed from a local folder feed:
+  1. THE GENERATED CODE COMPILES. Materialize a frontend from the compiled
+     BackendMapper.Tests.SampleBackend (BackendAssemblyPath; it has plain
+     and CanSeek [WireFile] actions, one whose query value is named offset,
+     so the extra argument becomes offset_2, and the contract types
+     FilePart, ByteRange and ByteStream, named like the client's file types
+     and used by actions of the same controller). Call file_parts and
+     measure (the contract types) beside the file functions, so that both
+     meanings of each name are compiled in one module. Its frontend crate
+     names the shared crate, declares `mod generated;` and supplies the
+     crate::money
+     module the fixture's [WireType] names (Money and money::as_text, serde
+     with). Call each file function once; then `cargo check --offline
+     --target wasm32-unknown-unknown` and `cargo check --offline` (host):
+     no error, no warning.
+  2. THE FILE FUNCTIONS WORK IN A BROWSER. A backend with one plain
+     [WireFile] action and one [WireFile(CanSeek = true)] action answering a
+     few hundred KB of known bytes with an ETag (and one that sends them
+     slowly from a seekable stream, so that the body arrives in several
+     pieces), and a middleware that records each file request's Range,
+     Cache-Control and Pragma headers for a JSON action; a Dioxus page
+     (Rust only) that on load calls <name>_bytes, <name>_stream,
+     <name>_range (From, Span, Last, a Span past the end, From the end:
+     416, also told by is_range_not_satisfiable), <name>_stream_from,
+     client::send_range / send_stream_from on the plain action
+     (is_range_not_supported), a Span of no bytes (NotSent), an EMPTY
+     CanSeek file (the backend answers 416 bytes */0: From 0, Last and
+     _stream_from(0) give no bytes, a Span further on stays 416) and an
+     action that always answers 401, called through client::send_bytes and
+     send_stream as a route that needs sign-in (Unauthorized, and the next
+     request is answered); checks every byte, start, total_size and etag,
+     compares the recorded headers (Chrome writes Cache-Control: max-age=0
+     for "no-cache" and Cache-Control: no-cache with Pragma: no-cache for
+     "no-store"), and
+     logs one PASS / FAIL line per check to the console and its summary
+     into document.title. Run it in headless Chrome with a temporary
+     profile and --remote-debugging-port, read the console lines from
+     --enable-logging=stderr and the title from /json/list. (--dump-dom with
+     --virtual-time-budget dumps the page before a slowly arriving body
+     ends, and --timeout does not apply to --dump-dom.)
 
 
 PACKAGING AND PUBLISHING
@@ -1447,6 +1579,18 @@ builds against unpublished library code. The versions are set in:
       ApplicationSplitter.BuildFrontend.csproj    WebPlatformPackageVersion
                                                   (FrontendBuilder and the
                                                   host-tools package)
+    samples/SoundAndPicture/backend/SoundAndPicture.Api/
+      SoundAndPicture.Api.csproj                  WebPlatformPackageVersion
+                                                  (Backend)
+    samples/SoundAndPicture/build/SoundAndPicture.BuildFrontend/
+      SoundAndPicture.BuildFrontend.csproj        WebPlatformPackageVersion
+                                                  (FrontendBuilder and the
+                                                  host-tools package); also
+                                                  WebGpuPackageVersion and
+                                                  AudioPackageVersion, the
+                                                  family packages' own
+                                                  versions, which must pin
+                                                  this platform version
 
 All of them name the ONE version the nine packages were published at
 (SHIP THE FAMILY TOGETHER, under PACKAGING AND PUBLISHING).
@@ -1456,9 +1600,11 @@ once it is published:
   1. Publish the nine packages from one Release build (PACKAGING AND
      PUBLISHING), and wait until nuget.org lists all nine (a large package
      can take a while to pass nuget.org's validation).
-  2. Set that version in the five project files above.
-  3. Build WorkSite.slnx and ApplicationSplitter.slnx, and run WorkSite's
-     tests.
+  2. Set that version in the platform-version properties of the project
+     files above (SoundAndPicture also needs WebGpu and Audio packages that
+     pin it).
+  3. Build WorkSite.slnx, ApplicationSplitter.slnx and SoundAndPicture.slnx,
+     and run WorkSite's and SoundAndPicture's tests.
 
 CodeBrix.TomlParse: the Backend package needs a release in which reading
 into the untyped model refuses a duplicate key by default (the manifest
@@ -1490,7 +1636,8 @@ THIRD-PARTY-NOTICES.txt carries the notice with the original licence text.
 Keep both if those files change. The rest of the crate - the set-up call,
 REST transport, error type, query-string, date (now in the types crate) and
 browser code, the rest of the SignalR module - was written for the WorkSite sample in this repository
-and moved here.
+and moved here; the file functions of the REST client and the shared
+timeline were written here.
 
 The repository also CARRIES third-party code, all of it outside the
 assemblies and recorded in generated notices (NOTICES above): the platform's
@@ -1556,6 +1703,34 @@ Rust (the shared crate)
   - What every platform page needs from the browser and cannot get from
     Dioxus under the site's Content-Security-Policy (the page title) goes in
     browser.rs.
+  - What the platform's family packages (an audio library, a graphics
+    library) meet through goes in the TYPES crate (types/src/timeline.rs:
+    traits, plain data and a thread-local registry), re-exported by the
+    shared crate, so such a package can depend on the types crate alone and
+    one registry serves both paths. The registry never holds a borrow while
+    a provider's code runs (a lookup clones the Rc; a replaced or removed
+    provider is dropped after the borrow is released) and uses try_with, so
+    a provider's methods and its Drop may use it, also while a thread ends;
+    keep it so (the types crate's tests show each case). A new capability
+    is a trait method WITH A DEFAULT BODY; changing a published trait
+    otherwise breaks every provider. Family crates name the types crate by
+    name at an EXACT version (resolved to the frontend's own copy by the
+    [patch.crates-io] table of its cargo configuration), so raise
+    types/Cargo.toml's version whenever its public API grows or changes;
+    the two Cargo.lock files and the generated platform-crates notices
+    follow it (`cargo metadata --offline` in both crate folders, then
+    `LibraryChecker notices --write`).
+  - THE FILE FUNCTIONS of the REST client settle an answer before its body
+    is read (send_with_retry, then settle): a stream or a part is only ever
+    handed over for a success, and the body of a success the client refuses
+    (a 200 to a ranged request, a 206 for other bytes than were asked for, a
+    206 to send_stream) is dropped unread, which stops the download. A 401
+    that is acted on (refresh and retry, or the end of the session) is READ
+    TO ITS END first, by every function, exactly as before the file
+    functions existed: a failure while it arrives is the request's Network
+    error, no refresh starts and no session ends, and the connection can be
+    used again. Keep the existing functions' behaviour unchanged when this
+    code moves.
   - Pure logic compiles and is tested on the host; browser facilities go
     through web-sys / js-sys only, in browser.rs and, for the SignalR client,
     signalr/web.rs and signalr/runtime.rs (wasm32 only; their native

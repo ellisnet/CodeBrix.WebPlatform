@@ -1,16 +1,24 @@
 # The browser-free part of the shared Rust crate of the CodeBrix.WebPlatform web application
-# platform: the types the client code generated from a backend names (the calendar date). It
-# depends on serde only, so contract types compile without the browser-bound crate around it -
-# in a native program or test, for example. It ships inside the CodeBrix.WebPlatform.FrontendBuilder
-# NuGet package with the shared crate, is written into each application's frontend with it
-# (platform/codebrix-webplatform/types) and is build output there; the shared crate re-exports it,
-# so `codebrix_webplatform::dates` is the same module.
+# platform: the types the client code generated from a backend names (the calendar date), and the
+# shared timeline (the clock and sound provider traits and their registry) that the platform's
+# family packages meet through. It depends on serde only, so contract types (and the timeline)
+# compile without the browser-bound crate around it - in a native program or test, for example,
+# or in a family package that needs only the timeline. It ships inside the
+# CodeBrix.WebPlatform.FrontendBuilder NuGet package with the shared crate, is written into each
+# application's frontend with it (platform/codebrix-webplatform/types) and is build output there;
+# the shared crate re-exports it, so `codebrix_webplatform::dates` and
+# `codebrix_webplatform::timeline` are the same modules.
+#
+# THE VERSION IS A CONTRACT: the platform's family crates name this crate by name at an exact
+# version (`codebrix-webplatform-types = "=<version>"`), which the frontend's [patch.crates-io]
+# table resolves to this folder. Raise it whenever the public API grows or changes, so that a
+# family crate paired with an older FrontendBuilder fails with cargo's clear version message.
 [package]
 name = "codebrix-webplatform-types"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 publish = false
-description = "The browser-free types of the CodeBrix.WebPlatform web application platform's shared crate: calendar dates."
+description = "The browser-free types of the CodeBrix.WebPlatform web application platform's shared crate: calendar dates, and the shared timeline's provider traits and registry."
 license = "Apache-2.0"
 
 [dependencies]

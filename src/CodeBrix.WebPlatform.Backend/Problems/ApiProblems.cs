@@ -148,7 +148,8 @@ public static class ApiProblems
     /// <summary>
     /// The body for a 4xx status that the framework produced without one, with that status: 404
     /// and 405 are <c>not_found</c> ("There is no such API route."), 409 <c>conflict</c>, 429
-    /// <c>rate_limited</c>, 415 and every other status <c>validation_failed</c>. This is what
+    /// <c>rate_limited</c>, 415, 416 (a range past the end of a file whose parts may be
+    /// requested) and every other status <c>validation_failed</c>. This is what
     /// the platform's status-code handling writes below <c>/api</c>.
     /// </summary>
     /// <param name="status">The status code.</param>
@@ -168,6 +169,12 @@ public static class ApiProblems
         StatusCodes.Status415UnsupportedMediaType => new ApiProblem
         {
             Title = "The request body must be JSON.",
+            Status = status,
+            Code = ApiProblemCodes.ValidationFailed,
+        },
+        StatusCodes.Status416RangeNotSatisfiable => new ApiProblem
+        {
+            Title = "The requested range is not in the file.",
             Status = status,
             Code = ApiProblemCodes.ValidationFailed,
         },

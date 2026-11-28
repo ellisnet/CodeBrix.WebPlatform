@@ -50,6 +50,11 @@ MAINTAINER AND EXTRAS
       The ApplicationSplitter sample: one backend with several frontend
       applications and code splitting; what it proves and how it is built,
       run and checked.
+  samples/SoundAndPicture/MAINTAINER-README.txt
+      The SoundAndPicture sample: the graphics packages and the sound package
+      of the family used together on one shared timeline; what each page
+      shows, how it is built, run and self-tested, and what to look and
+      listen for.
 
 GENERAL
 -------

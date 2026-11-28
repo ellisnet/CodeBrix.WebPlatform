@@ -396,6 +396,25 @@ internal sealed class ViewBuilder
             function.BytesDoc = $"`{endpoint.HttpMethod} {endpoint.RouteTemplate}` ({needsSignIn}), the file read as bytes.";
             function.BytesReturnType = "Vec<u8>";
             function.BytesPath = formatArguments.Count == 0 ? path : "&" + path;
+            function.StreamName = WireNames.RustIdentifier(snake + "_stream");
+            function.StreamDoc = $"`{endpoint.HttpMethod} {endpoint.RouteTemplate}` ({needsSignIn}), the file's body in pieces as they arrive.";
+            if (endpoint.CanSeek)
+            {
+                //A part of the file, and the file from an offset: the extra argument goes last, under a name no route or query value has.
+                //The client's types are written through the module (client::ByteRange), never imported by name, so a contract type
+                //of the same name keeps its meaning in the generated code.
+                function.CanSeek = true;
+                var range = WireNames.RustIdentifier(Unique("range", taken));
+                var offset = WireNames.RustIdentifier(Unique("offset", taken));
+                function.RangeName = WireNames.RustIdentifier(snake + "_range");
+                function.RangeDoc = $"`{endpoint.HttpMethod} {endpoint.RouteTemplate}` ({needsSignIn}), a part of the file, with where it sits and the size of the whole file.";
+                function.RangeParameters = string.Join(", ", parameters.Append($"{range}: client::ByteRange"));
+                function.RangeArgument = range;
+                function.StreamFromName = WireNames.RustIdentifier(snake + "_stream_from");
+                function.StreamFromDoc = $"`{endpoint.HttpMethod} {endpoint.RouteTemplate}` ({needsSignIn}), the file's body in pieces from a byte offset to its end.";
+                function.StreamFromParameters = string.Join(", ", parameters.Append($"{offset}: u64"));
+                function.StreamFromArgument = offset;
+            }
         }
 
         return function;

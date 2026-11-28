@@ -26,6 +26,17 @@
     <ProjectReference Include="..\..\src\CodeBrix.WebPlatform.FrontendBuilder.MacOSX64\CodeBrix.WebPlatform.FrontendBuilder.MacOSX64.csproj" />
   </ItemGroup>
 
+  <!--
+    The five packages' buildTransitive targets files, copied beside the test assembly so that a
+    test can check the copy rule each gives a consuming program. (For this project the programs
+    come through the project references' own items, not through those files.)
+  -->
+  <ItemGroup>
+    <None Include="..\..\src\CodeBrix.WebPlatform.FrontendBuilder.*\buildTransitive\CodeBrix.WebPlatform.FrontendBuilder.*.ApacheLicenseForever.targets"
+          Link="Packaging\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">

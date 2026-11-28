@@ -130,7 +130,7 @@ codebrix-webplatform 1.0.0
   Declared license: Apache-2.0
   Source:           local path
 
-codebrix-webplatform-types 1.0.0
+codebrix-webplatform-types 1.1.0
   Declared license: Apache-2.0
   Source:           local path
 

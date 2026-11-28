@@ -29,6 +29,8 @@
 *.ttf    binary
 *.woff   binary
 *.woff2  binary
+*.ogg    binary
+*.flac   binary
 
 # The vendored crate folders and the tool sources are byte-for-byte copies of what crates.io
 # published (the dioxus-cli source with the recorded patches applied); every vendored file has a

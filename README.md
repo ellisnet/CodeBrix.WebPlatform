@@ -44,7 +44,7 @@ To build a platform application a developer installs the .NET SDK and Rust with 
 * Writing the typed Rust client code for that backend: a struct per contract class, a function per REST endpoint, and per hub a function for each method and a handler and a latest-value hook for each message
 * Overridable .NET-to-Rust type mapping, for the whole application or for one value
 * Replaceable templates for everything that is written
-* A shared Rust crate that every platform frontend compiles in - the REST transport with session refresh and retry, the SignalR client, the error type, query strings, calendar dates and browser helpers - shipped inside the FrontendBuilder package and written out at build time
+* A shared Rust crate that every platform frontend compiles in - the REST transport with session refresh and retry (files read whole, in pieces as they arrive, or in parts by range request), the SignalR client, the error type, query strings, calendar dates, browser helpers and a shared timeline through which audio and graphics packages keep pictures and sound together without depending on each other - shipped inside the FrontendBuilder package and written out at build time
 * One set-up call for the frontend, generated from the backend: it sets up the REST and SignalR clients together from what the backend declares, and the application passes only what it does when a session is renewed or ends
 * Browser helpers every platform page needs, through the Rust browser bindings: the page title (set the way the site's Content-Security-Policy allows), the local date and clock, navigation
 * A SignalR client for the browser (the JSON hub protocol over WebSockets, no JavaScript): one shared connection per hub with keep-alive and reconnection, sign-in that renews an expired session through the same refresh as the REST calls, streams that cancel when dropped, handlers that run inside the Dioxus runtime so they may update any signal, and a fake hub for plain `cargo test`
@@ -182,6 +182,9 @@ https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/samples/WorkSite
 
 One backend with several frontend applications - one at the site root and two below their names, one of them with code splitting - is in the `samples/ApplicationSplitter` folder:
 https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/samples/ApplicationSplitter
+
+Pictures (the CodeBrix.WebPlatform.WebGpu packages) and sound (the CodeBrix.WebPlatform.Audio package) on one shared timeline - a visualizer, sounds at named points of the canvas clock, positional sound following the camera, and a self-test of how the two meet - are in the `samples/SoundAndPicture` folder:
+https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/samples/SoundAndPicture
 
 ## License
 
