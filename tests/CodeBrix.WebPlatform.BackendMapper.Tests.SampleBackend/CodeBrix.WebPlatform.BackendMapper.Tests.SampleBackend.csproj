@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\CodeBrix.WebPlatform.Core\CodeBrix.WebPlatform.Core.csproj" />
+    <!-- The stand-in add-in whose file source this backend declares (see WireDeclarations.cs). -->
+    <ProjectReference Include="..\CodeBrix.WebPlatform.Tests.FileSourceAddIn\CodeBrix.WebPlatform.Tests.FileSourceAddIn.csproj" />
   </ItemGroup>
 
 </Project>

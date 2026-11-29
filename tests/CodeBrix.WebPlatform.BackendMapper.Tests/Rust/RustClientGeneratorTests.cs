@@ -15,13 +15,13 @@ public class RustClientGeneratorTests
         => RustClientGenerator.Generate(Backends.Sample, options).Single(f => f.RelativePath == name).Content;
 
     [Fact]
-    public void Generate_writes_the_four_files_each_starting_with_the_marker()
+    public void Generate_writes_the_five_files_each_starting_with_the_marker()
     {
         //Act
         var files = RustClientGenerator.Generate(Backends.Sample);
 
         //Assert
-        files.Select(f => f.RelativePath).Should().Equal("api.rs", "hubs.rs", "mod.rs", "models.rs");
+        files.Select(f => f.RelativePath).Should().Equal("api.rs", "file_sources.rs", "hubs.rs", "mod.rs", "models.rs");
         foreach (var file in files)
         {
             file.Content.Should().StartWith(RustClientGenerator.GeneratedMarker);
@@ -38,7 +38,7 @@ public class RustClientGeneratorTests
         var module = File("mod.rs");
 
         //Assert
-        module.Should().Contain("pub mod models;\npub mod api;\npub mod hubs;\n");
+        module.Should().Contain("pub mod models;\npub mod api;\npub mod hubs;\npub mod file_sources;\n");
         module.Should().Contain("#![allow(dead_code, unused_imports)]");
     }
 
@@ -459,6 +459,80 @@ public class RustClientGeneratorTests
     }
 
     [Fact]
+    public void Generate_writes_a_module_per_file_source_in_order_of_name()
+    {
+        //Act
+        var sources = File("file_sources.rs");
+
+        //Assert
+        sources.Should().Contain("/// The file source `sample-art` (`CodeBrix.WebPlatform.Tests.FileSourceAddIn.SampleArtFileSource`, open to everyone).\npub mod sample_art {\n    use super::*;\n");
+        sources.Should().Contain("/// The file source `type` (`SampleBackend.FileSources.StaffReports`, needs sign-in).\npub mod r#type {\n");
+        sources.IndexOf("pub mod sample_art", StringComparison.Ordinal).Should().BeLessThan(sources.IndexOf("pub mod r#type", StringComparison.Ordinal));
+        sources.Should().Contain("    pub const NAME: &str = \"sample-art\";\n");
+        sources.Should().Contain("    pub const PATH: &str = \"/api/file-sources/sample-art\";\n");
+    }
+
+    [Fact]
+    public void Generate_writes_every_function_of_a_file_source_by_file_name_through_the_shared_client()
+    {
+        //Act
+        var sources = File("file_sources.rs");
+
+        //Assert
+        sources.Should().Contain("    pub fn url(name: &str) -> String {\n        file_address(PATH, name)\n    }");
+        sources.Should().Contain("    pub async fn list() -> ApiResult<Vec<FileSourceEntry>> {\n        client::send_json(Method::GET, PATH, None, Auth::Public).await\n    }");
+        sources.Should().Contain("    pub async fn bytes(name: &str) -> ApiResult<Vec<u8>> {\n        client::send_bytes(Method::GET, &url(name), None, Auth::Public).await\n    }");
+        sources.Should().Contain("    pub async fn stream(name: &str) -> ApiResult<client::ByteStream> {\n        client::send_stream(Method::GET, &url(name), None, Auth::Public).await\n    }");
+        sources.Should().Contain("    pub async fn range(name: &str, range: client::ByteRange) -> ApiResult<client::FilePart> {\n        client::send_range(Method::GET, &url(name), None, Auth::Public, range).await\n    }");
+        sources.Should().Contain("    pub async fn stream_from(name: &str, offset: u64) -> ApiResult<client::ByteStream> {\n        client::send_stream_from(Method::GET, &url(name), None, Auth::Public, offset).await\n    }");
+        sources.Should().Contain("client::send_bytes(Method::GET, &url(name), None, Auth::Session).await");
+    }
+
+    [Fact]
+    public void Generate_writes_the_list_entry_and_the_address_of_a_file_once_for_every_source()
+    {
+        //Act
+        var sources = File("file_sources.rs");
+
+        //Assert
+        sources.Should().Contain("use codebrix_webplatform::api::client::{self, Auth, Method};\nuse codebrix_webplatform::api::ApiResult;\nuse codebrix_webplatform::query::encode;\nuse serde::{Deserialize, Serialize};\n");
+        sources.Should().Contain("#[serde(rename_all = \"camelCase\")]\npub struct FileSourceEntry {");
+        sources.Should().Contain("    pub etag: String,");
+        sources.Should().Contain("    #[serde(default)]\n    pub last_modified: Option<String>,");
+        sources.Should().Contain("fn file_address(source_path: &str, name: &str) -> String {");
+        sources.Split("pub struct FileSourceEntry").Length.Should().Be(2);
+        sources.Should().NotContain("use super::models");
+    }
+
+    [Fact]
+    public void Generate_writes_no_file_sources_file_for_a_backend_that_declares_none()
+    {
+        //Arrange
+        var map = BackendMapper.Map(new BackendMapOptions { AssemblyPath = typeof(Core.Problems.ApiProblem).Assembly.Location });
+
+        //Act
+        var files = RustClientGenerator.Generate(map);
+
+        //Assert
+        files.Select(f => f.RelativePath).Should().Equal("mod.rs", "models.rs");
+        files.Single(f => f.RelativePath == "mod.rs").Content.Should().NotContain("file_sources");
+    }
+
+    [Fact]
+    public void Generate_applies_a_replaced_file_sources_template()
+    {
+        //Arrange
+        var options = new RustClientOptions();
+        options.Templates.FileSources = "{{ marker }}\n// {{ for s in file_sources }}{{ s.module }}={{ s.auth }} {{ end }}\n";
+
+        //Act
+        var sources = File("file_sources.rs", options);
+
+        //Assert
+        sources.Should().Be(RustClientGenerator.GeneratedMarker + "\n// sample_art=Auth::Public r#type=Auth::Session\n");
+    }
+
+    [Fact]
     public void Generate_applies_a_replaced_template()
     {
         //Arrange
@@ -529,7 +603,7 @@ public class RustClientGeneratorTests
         var second = RustClientGenerator.WriteTo(target, files);
 
         //Assert
-        first.Should().Equal("api.rs", "hubs.rs", "mod.rs", "models.rs");
+        first.Should().Equal("api.rs", "file_sources.rs", "hubs.rs", "mod.rs", "models.rs");
         second.Should().BeEmpty();
         System.IO.File.GetLastWriteTimeUtc(Path.Combine(target, "api.rs")).Should().Be(stamp);
         System.IO.File.ReadAllText(Path.Combine(target, "models.rs")).Should().Be(files.Single(f => f.RelativePath == "models.rs").Content);
@@ -610,6 +684,7 @@ public class RustClientGeneratorTests
     [InlineData("models")]
     [InlineData("api")]
     [InlineData("hubs")]
+    [InlineData("file_sources")]
     public void BuiltIn_returns_each_built_in_template(string name)
         => RustTemplates.BuiltIn(name).Should().Contain("{{ marker }}");
 

@@ -72,12 +72,18 @@ from it and the plumbing the Backend package gives it.
                   standard error body, the description of the frontend
                   applications (FrontendApplication, FrontendApplicationSet,
                   the manifest's names) and the crate-bundle registry
-                  (CrateBundle, CrateBundles). No dependencies.
+                  (CrateBundle, CrateBundles), and the file sources: the
+                  framework-free interface of a named set of files the
+                  backend serves (IFileSource, FileSourceFile), the
+                  assembly-level line that declares one
+                  ([assembly: WireFileSource]) and their registry
+                  (FileSourceRegistry). No dependencies.
   Backend         run time, in the backend: the ASP.NET Core plumbing in one
                   services call and one pipeline call (serving the frontend
                   applications from the manifest the build writes, the
                   problem bodies, the unknown-API answer, the request-marker
-                  and hub-origin checks, the security headers). The only
+                  and hub-origin checks, the security headers, the declared
+                  file sources). The only
                   package with ASP.NET Core code.
   BackendMapper   build-time only: reads a compiled backend's metadata and
                   writes the frontend's Rust client code through
@@ -136,8 +142,13 @@ WorkSite sample has rules of its own; the two sets coexist.)
     constants. What differs between applications is an option. It installs
     nothing; a missing prerequisite is reported with what to do.
   - AN APPLICATION MAY ADD ANY CRATE OF ITS OWN. The platform's crates are the
-    default and work offline; an application that adds crates switches to
-    crates.io (CrateMode.ApplicationAddsCrates) and is never stopped.
+    default and work offline; an application that adds crates
+    (CrateMode.ApplicationAddsCrates) gets them from crates.io BESIDE the
+    platform's crates and the registered bundles' crates, which it still
+    uses, and is stopped only by a real conflict with one of those (the
+    repository owner's ruling: no conflict means no obstacle, no warning and
+    no extra step; a conflict is refused with an explanation). See THE CRATES
+    A FRONTEND ADDS: THE MECHANISM.
   - NO CONTAINERS AND NO DATABASE IN THE PACKAGES. Deploying to containers
     and PostgreSQL are the WorkSite sample's own business; no package here
     depends on CodeBrix.Docker, CodeBrix.RustTools.Docker or anything
@@ -170,7 +181,9 @@ REPOSITORY LAYOUT
     src/CodeBrix.WebPlatform.Core/           packable
       Mapping/                               the Wire* attributes (the
                                              contract, and WireRequestMarker /
-                                             WireSessionRefresh)
+                                             WireSessionRefresh /
+                                             WireFileSource with
+                                             FileSourceAccess)
       Problems/                              ApiProblem, ApiProblemCodes
       Applications/                          FrontendApplication,
                                              FrontendApplicationSet,
@@ -178,6 +191,11 @@ REPOSITORY LAYOUT
                                              only), BuiltFrontend (the
                                              frontend-built folder's name)
       Crates/                                CrateBundle, CrateBundles
+      FileSources/                           IFileSource, FileSourceFile,
+                                             RegisteredFileSource,
+                                             FileSourceRegistry (FromAssembly
+                                             reads the lines and makes the
+                                             sources)
 
     src/CodeBrix.WebPlatform.Backend/        packable
       (root)                                 AddPlatformBackend,
@@ -206,6 +224,10 @@ REPOSITORY LAYOUT
                                              wwwroot/ created after start-up
                                              (LateWebRootFileProvider), the
                                              offline file (OfflineMiddleware),
+                                             a request the server refuses
+                                             while it is read, answered
+                                             with the standard body
+                                             (BadRequestMiddleware),
                                              the content-type table
                                              (ContentTypeTable), dx's hashed
                                              names (HashedFileNames), the
@@ -217,7 +239,14 @@ REPOSITORY LAYOUT
                                              (MediaTypePatterns) and the MVC
                                              result filter that answers
                                              ranges for CanSeek files
-                                             (SeekableFileResultFilter)
+                                             (SeekableFileResultFilter); the
+                                             file sources' endpoints
+                                             (FileSourceServing,
+                                             FileSourceEndpoint), their
+                                             compression rule
+                                             (FileSourceCompression) and the
+                                             registry service's factory
+                                             (FileSourceRegistryFactory)
       buildTransitive/                       the targets file that carries
                                              frontend-built/ into a backend's
                                              build and publish output
@@ -232,13 +261,15 @@ REPOSITORY LAYOUT
       Reading/                               internal: opening the assembly,
                                              reading attributes as data, the
                                              type / controller / hub readers,
-                                             route templates, naming rules
+                                             the file-source lines
+                                             (FileSourceReader), route
+                                             templates, naming rules
       Rust/                                  RustClientGenerator, options,
                                              RustTemplates, GeneratedFile
       Rust/View/                             internal: the view the templates
                                              see, and ViewBuilder which works
                                              out every Rust name and type
-      Rust/Templates/*.sbn                   the four built-in templates,
+      Rust/Templates/*.sbn                   the five built-in templates,
                                              embedded
 
     src/CodeBrix.WebPlatform.FrontendBuilder/  packable
@@ -272,10 +303,24 @@ REPOSITORY LAYOUT
                                              LockFileRepair; internal
                                              CargoConfiguration,
                                              CrateBundleMerge (the strict
-                                             rule, the merged vendor folder)
-                                             and LockFileRules /
+                                             rule, the merged vendor folder),
+                                             LockFileRules /
                                              LockFileOutcome (the lock-file
-                                             marker and stale entries)
+                                             marker and stale entries),
+                                             AddedCrates / AddedCratesOutcome
+                                             (the crates a frontend adds in
+                                             CrateMode.ApplicationAddsCrates),
+                                             ResolutionCopy (the temporary
+                                             copy they are worked out in),
+                                             CrateConflicts / SecondCopy,
+                                             CrateReach and
+                                             CargoTargetPlatform (which
+                                             second copies a build compiles)
+                                             and CargoRequirement (a conflict
+                                             explained) and CompiledCrates
+                                             (a crate whose content changed
+                                             under the same version compiled
+                                             again)
       Sizes/                                 FrontendSizeReport, WasmFileSize,
                                              WasmFileKind, WasmCrateSize;
                                              internal WasmModuleReader (the
@@ -291,7 +336,10 @@ REPOSITORY LAYOUT
                                              copies in frontend-built/),
                                              BuildOutputFolder (the
                                              self-ignoring folders'
-                                             .gitignore)
+                                             .gitignore), RealPath (symbolic
+                                             links resolved), WorkFolders
+                                             (temporary folders, and those a
+                                             stopped run left)
       buildTransitive/                       copies frontend-crates/ into a
                                              consuming build's output
       Rust/codebrix-webplatform/             the shared Rust crate's source
@@ -312,11 +360,24 @@ REPOSITORY LAYOUT
                                              starting lock file). Never built.
       Rust/vendor/                           THE PLATFORM'S CRATES, written by
                                              `cargo vendor` from the crate set;
-                                             never edited. Packed as one
-                                             archive (see BUILDING)
+                                             never edited by hand (web-sys is
+                                             patched BY RULE by the maintainer
+                                             tool; see THE ONE PATCHED
+                                             PLATFORM CRATE: web-sys). Packed
+                                             as one archive (see BUILDING)
       Rust/vendoring/<library>/              UPGRADE-README.txt for the crates
                                              chosen by name (dioxus, reqwest,
-                                             serde)
+                                             serde, web-sys)
+      Rust/vendoring/web-sys/                also web-sys's pristine crates.io
+                                             archive and its .sha256,
+                                             PATCH-NOTES.txt, and the two
+                                             GENERATED records:
+                                             RELEASE-RECORD.txt (every line of
+                                             the switch, removed or kept with
+                                             the reason; repository-only) and
+                                             RELEASED-FEATURES.txt (embedded in
+                                             the assembly:
+                                             PlatformCrates.ReleasedWebSysFeatures)
       Rust/notices/                          notices-header-PlatformCrates.txt
                                              (hand-written) and
                                              THIRD-PARTY-NOTICES-PlatformCrates
@@ -330,7 +391,12 @@ REPOSITORY LAYOUT
     libs/CodeBrix.WebPlatform.LibraryChecker/  NOT packable: the maintainer
                                              tool (see THE MAINTAINER TOOL)
       Checks/, Patching/                     the gate
-      Maintenance/                           vendor, vendor-tools, proof
+      WebSys/                                the web-sys release rule: the
+                                             reader of web-sys's generated
+                                             source, the js-sys method table,
+                                             the rule and the patch
+      Maintenance/                           vendor, vendor-tools,
+                                             patch-web-sys, proof
 
     tests/CodeBrix.WebPlatform.Core.Tests/
     tests/CodeBrix.WebPlatform.Backend.Tests/
@@ -347,6 +413,12 @@ REPOSITORY LAYOUT
     tests/CodeBrix.WebPlatform.Backend.Tests.SampleBackend/
                                              the backend the Backend tests
                                              start in a test server
+    tests/CodeBrix.WebPlatform.Tests.FileSourceAddIn/
+                                             a stand-in ADD-IN: a class
+                                             library on Core only whose file
+                                             source both sample backends
+                                             declare (the type lives in an
+                                             assembly of its own)
 
     tools/dx-native-tools/                   builds dx and wasm-bindgen for the
                                              host-tools packages (start at its
@@ -636,7 +708,11 @@ frontend with a local path crate beside it materializes, passes the
 lock-file checks and builds offline), Crates/SharedCratePatchTests.cs (a path
 crate that names the shared crate by version gets the frontend's own copy
 through the cargo configuration's patch table, and a frontend without one
-locks as before) and the test that the packaged Tailwind
+locks as before), Crates/ApplicationAddsCratesTests.cs (offline, with tiny
+made-up crates: a frontend whose crates are all provided fetches nothing
+and builds offline in CrateMode.ApplicationAddsCrates; a provided crate
+whose content changed under the same version is compiled again, in both
+modes) and the test that the packaged Tailwind
 skips a folder that carries its own .gitignore. ONE OPT-IN CLASS builds a
 frontend with dx: PlatformFrontendDxBuildTests.cs materializes and
 Debug-builds a small Dioxus frontend (once as it is, with a compiler warning
@@ -656,6 +732,25 @@ CODEBRIX_WEBPLATFORM_DX_BUILD_TESTS=1 (otherwise its tests are skipped with
 the reason):
 
     CODEBRIX_WEBPLATFORM_DX_BUILD_TESTS=1 dotnet tests/CodeBrix.WebPlatform.FrontendBuilder.Tests/bin/Debug/net10.0/CodeBrix.WebPlatform.FrontendBuilder.Tests.dll -class CodeBrix.WebPlatform.FrontendBuilder.Tests.PlatformFrontendDxBuildTests
+
+A SECOND OPT-IN CLASS needs the NETWORK (crates.io) and cargo:
+Crates/ApplicationAddsCratesNetworkTests.cs proves the side-by-side rule of
+CrateMode.ApplicationAddsCrates with the REAL platform crates and real
+crates.io crates (see THE CRATES A FRONTEND ADDS: THE MECHANISM): a harmless
+added crate with dependencies of its own, an added crate that depends on a
+platform crate compatibly, the same with two registered bundles, a crate
+added as during a serve (the frontend's cargo configuration and lock file
+never written), a direct conflict and an indirect one, a crate and a
+conflict behind the frontend's own features, a frontend reached through a
+symbolic link, a second copy only Windows needs (vendored, never compiled
+for the browser) and a build dependency's conflict. It runs only with
+CODEBRIX_WEBPLATFORM_NETWORK_TESTS=1 (otherwise skipped with the reason):
+
+    CODEBRIX_WEBPLATFORM_NETWORK_TESTS=1 dotnet tests/CodeBrix.WebPlatform.FrontendBuilder.Tests/bin/Debug/net10.0/CodeBrix.WebPlatform.FrontendBuilder.Tests.dll -class CodeBrix.WebPlatform.FrontendBuilder.Tests.Crates.ApplicationAddsCratesNetworkTests
+
+crates.io moves: a new release of one of its crates can change what is
+fetched (the assertions name only what each case is about). Run it after a
+change to the crate handling and after a new Rust release.
 
 CODEBRIX_WEBPLATFORM_DX_BUILD_TESTS_DX_FOLDER=<folder> runs them with the dx
 and wasm-bindgen in that folder instead of the adopted ones (a dx just
@@ -712,6 +807,9 @@ Internal/HubOriginMiddlewareTests.cs and Plumbing/AdditionalHubOriginsTests.cs
 the hub Origin check with its extra origins; Plumbing/QueryBindingTests.cs
 how ASP.NET Core binds an empty query value (as null);
 Plumbing/SeekableFileTests.cs the range answers of CanSeek files;
+Plumbing/RequestTooLargeTests.cs, on a REAL Kestrel (the in-memory test
+server does not enforce the request-size limit), the 413 body of a request
+over the limit;
 PlatformBackendOptionsTests.cs the option defaults; and
 Packaging/BuildTransitiveTargetsTests.cs checks the targets file against
 BuiltFrontend.FolderName. THE PUBLISH TARGETS are proved by hand when they
@@ -778,8 +876,8 @@ in AGENT-README.txt, THE FRONTEND'S Cargo.lock)
     and ServeAsync check again before dx starts and throw with the same
     message, so the developer reads ours and not cargo's from inside dx's
     output.
-  - CrateMode.ApplicationAddsCrates: nothing is compared or repaired
-    (crates.io keeps every version, so nothing goes stale that way).
+  - CrateMode.ApplicationAddsCrates: the same, after the crates the frontend
+    adds are in the vendor folder (both modes build offline from it).
 
 THE CARGO-BEHAVIOUR CAVEAT. That cargo keeps a comment on the third line is
 OBSERVED behaviour (its lock-file writer carries the original file's leading
@@ -796,6 +894,181 @@ that MaterializeAsync repairs exactly the moved entry of a marked lock file
 and leaves an unmarked one byte-identical with the command in the result.
 After a new Rust release, run those tests; if one fails, cargo changed and
 the placement must be looked at again before anything ships.
+
+THE CRATES A FRONTEND ADDS: THE MECHANISM
+(CrateMode.ApplicationAddsCrates; Crates/AddedCrates.cs, ResolutionCopy.cs,
+CrateConflicts.cs, CrateReach.cs, CargoTargetPlatform.cs, CargoRequirement.cs;
+consumer view in AGENT-README.txt, THE PLATFORM'S CRATES)
+
+  THE RULING (2026-11-28): the platform's crates and every registered
+  bundle's crates sit side by side with the crates a developer adds from
+  crates.io. No conflict: no obstacle, no warning, no extra step - also when
+  an added crate depends on a provided crate at a version the provided one
+  satisfies (it then uses the provided copy), and with several bundles. A
+  developer's crate whose requirement, or whose dependency's requirement,
+  conflicts with a provided crate is BLOCKED, named, with the crate in
+  between, the crate in conflict, the version wanted, the version provided
+  and what to do. cargo must never quietly fetch a second copy of a provided
+  crate.
+  WHY NOT A PATCH TABLE FOR THE BUILD: giving cargo the provided crates by
+  path ([patch.crates-io], as for the shared crate) works for RESOLVING but
+  not for building - cargo treats a path crate as the developer's own: the
+  vendored crates' lints are not capped (hundreds of warnings, and serde_core
+  fails with a lint it denies), and every provided crate a frontend does not
+  use is a "patch was not used" warning. Tried and measured 2026-11-28.
+  WHAT IS DONE INSTEAD (MaterializeAsync, and BuildAsync / ServeAsync before
+  dx): the vendor folder is written as in the default mode (the platform's
+  and the bundles' crates; the strict rule applies) and the cargo
+  configuration is the default mode's too (the vendor folder replaces
+  crates.io, offline). Then, per frontend:
+    0. A TEMPORARY COPY (Crates/ResolutionCopy.cs), in a fresh folder under
+       the system's temporary folder: every Cargo.toml cargo reads for the
+       frontend - its own, its workspace's root and members (cargo metadata
+       --no-deps says which), the path crates they name by a RELATIVE path
+       (followed to the end), the materialized shared crate - copied BYTE
+       FOR BYTE to the same places relative to each other (so every relative
+       path means what it means at home; no manifest is rewritten), empty
+       stand-ins for the files cargo infers targets from (src/lib.rs,
+       src/main.rs, src/bin/, build.rs; resolving never reads them), and the
+       workspace's Cargo.lock beside its manifest. Folders are followed by
+       their REAL path (Internal/RealPath.cs), as cargo reports them. A path
+       crate named by a full path is not copied (cargo reads it where it
+       is). Every cargo run of steps 1-4 starts in that folder, with its own
+       .cargo/config.toml and --manifest-path pointing at the copy (cargo
+       reads configuration from its working folder and those above it,
+       never from the manifest's folder; checked on cargo 1.100.0). So the
+       frontend's Cargo.lock and .cargo/config.toml are NEVER WRITTEN while
+       the crates are worked out: a dx build running meanwhile (the serve's
+       watcher, below) is not disturbed, and a run stopped half-way leaves
+       both as they were (the copy is a work folder: the next run removes a
+       left-behind one, Internal/WorkFolders.cs). The cost: a configuration
+       of the developer's ABOVE the frontend is not read while resolving. A
+       git or other-registry dependency in any of the manifests (git =,
+       registry =, registry-index =, also in [patch] / [replace]) is refused
+       here, before cargo is asked anything (see GIT AND OTHER REGISTRIES).
+    1. cargo metadata --offline --all-features in the copy, configured as
+       the build is (vendor folder and shared crate by full path). When it
+       resolves, the frontend needs nothing new and nothing is fetched (the
+       normal case after the first time, and every build of an unchanged
+       frontend); the crates it uses are read from the lock file that run
+       wrote, by NAME AND VERSION (never by path: a frontend reached through
+       a symbolic link once lost its added crates on every second run that
+       way), and its second copies are judged as in step 3.
+    2. Otherwise the copy's configuration becomes crates.io as usual with
+       every provided crate (and the shared crate) given to cargo BY FULL
+       PATH in a [patch.crates-io] table ("name@version" keys with package =
+       ..., so that two versions of a crate can be given). A stale provided
+       entry in the lock file is unlocked first (cargo update -p, online).
+       cargo metadata --all-features (online) resolves with the provided
+       versions fixed and writes the copy's lock file.
+    3. EVERY FEATURE: --all-features on every cargo metadata run, because
+       cargo's lock file and cargo vendor cover the crates behind a
+       frontend's features (and a default build's resolution includes them
+       too) while cargo metadata without it leaves optional dependencies out
+       - the checked set must be the set vendored. THE SET is read from the
+       copy's LOCK FILE; a crates.io (or other) package there under a
+       PROVIDED NAME in a version no provider provides is a SECOND COPY
+       (CrateConflicts.Find). Each is judged by CrateReach: walked from the
+       frontend's package, a normal or dev dependency applies when its
+       platform condition holds for the platform its dependent is compiled
+       for and is compiled there (on the build machine when it is a proc
+       macro); a build dependency applies when its condition holds for the
+       BUILD MACHINE (cargo's rule) and is compiled there; the frontend's
+       package is compiled for wasm32-unknown-unknown. The conditions are
+       judged by CargoTargetPlatform from `rustc --print cfg` for the two
+       platforms (asked once per process); a name rustc neither prints nor
+       owns (dx passes --cfg getrandom_backend="wasm_js" to its builds, for
+       one), a target_feature value not printed, or a condition that cannot
+       be read is UNKNOWN and counts as holding. A second copy the walk
+       reaches is a CONFLICT (explained by CrateConflicts.Explain over the
+       edges walked: the crates that depend on it whose requirement no
+       provided version satisfies, the shortest chain from the frontend to
+       each, who provides it); any conflict: FrontendBuildException, nothing
+       fetched, and an added folder of that crate (vendored earlier while
+       only other platforms reached it) is taken out of the vendor folder
+       and the record, so that no build uses it meanwhile. A second copy the
+       walk does not reach is vendored (the offline build needs it to
+       resolve), said once on Output, and never compiled. Without rustc's
+       answer every package counts (the strict reading). A git or
+       other-registry source in the lock file is refused as in step 0.
+    4. Otherwise cargo vendor --versioned-dirs --no-delete (online, the same
+       configuration) writes the lock file's non-path packages - exactly
+       the crates the frontend adds - into a staging folder beside the
+       vendor folder (.codebrix-added-<process id>-<guid>; a left-behind
+       one is removed by the next run); the staged crates must be exactly
+       the lock file's set (else nothing is added); they are moved into the
+       vendor folder and listed in its record file .codebrix-added-crates
+       (frontend relative to the folder, then crate folder; the entries of
+       frontends not resolved this time are kept; folders no frontend needs
+       any more are removed). A rewrite of the folder for a new archive or
+       bundle set drops them with the record; the next materialize fetches
+       them again.
+    5. The temporary copy is removed. Then the lock-file rules apply to the
+       frontend's own Cargo.lock as in the default mode.
+  THE DECISION ON OTHER PLATFORMS (coordinator's, 2026-11-28, for the owner
+  to overrule): ruling 21 blocks only a REAL conflict, so a second copy that
+  only platforms a frontend is never built for reach is accepted. The lock
+  file covers every platform, so it must still be vendored. The answer
+  depends on the BUILD MACHINE (a proc macro's cfg(windows) dependency is
+  compiled on Windows only), so it is worked out again on every machine and
+  every run (step 1 judges the second copies too). What is NOT guarded:
+  plain cargo between two runs of the build program - after an edit that
+  makes such a copy reachable for the browser, plain cargo can compile it
+  from the vendor folder until the build program next runs (and refuses);
+  in the default mode it would say "no matching package" instead. A host
+  `cargo test` of the frontend (compiled for the build machine) may compile
+  such a copy too; the browser build never does.
+  GIT AND OTHER REGISTRIES: the earlier form of this mode let cargo fetch
+  every crate itself, so git dependencies worked there. They are refused now
+  (coordinator's decision, for the owner to overrule): the build is offline
+  from one directory source that replaces crates.io only. Supporting a git
+  dependency would be possible in this design - cargo vendor vendors git
+  packages too, and the build's configuration would need one
+  [source."git+..."] replace-with entry per repository (cargo vendor prints
+  them) beside crates.io's, with the same conflict rule - but it is not
+  built.
+  WHILE dx serve RUNS (Crates/AddedCratesWatcher.cs): ServeAsync watches the
+  frontend's Cargo.toml with a FileSystemWatcher; when the file has been
+  quiet for PlatformFrontend.AddedCratesWatchDelay and its SHA-256 differs
+  from the content last worked out, steps 0-5 run again for that frontend
+  (RefreshAddedCratesWhileServingAsync; one at a time), and the outcome or a
+  conflict's explanation is written to Output - nothing stops the serve.
+  dx does not rebuild on a Cargo.toml change (its watcher rebuilds for a
+  source file, or a file in a build's dep-info), so the crate is used from
+  dx's next rebuild; ProcessRunner writes every line under one lock so the
+  watcher's lines and dx's output do not interleave.
+  WHAT THE APPLICATION'S Cargo.lock RECORDS: every crate, provided or added,
+  with source registry+crates.io and its crates.io checksum (cargo vendor
+  keeps it; the provided crates carry theirs), as in the default mode. The
+  first offline build after an added crate completes the lock file (the
+  working out never writes it).
+  WHAT IS NOT DONE: the licences of added crates are not checked (the
+  application's business, as before). A crate added to a Cargo.toml after a
+  materialize is "no matching package" for PLAIN cargo and editor tooling
+  (rust-analyzer) until the next materialize, build or serve - the one
+  visible cost of building offline from one folder, which is what keeps
+  cargo from ever fetching a second copy of a provided crate (BuildAsync and
+  ServeAsync do steps 0-5 themselves, and a running serve does them on each
+  save of Cargo.toml).
+  A VENDOR FOLDER WRITTEN AFRESH (none before: a frontend of the earlier
+  CrateMode.ApplicationAddsCrates, which compiled crates.io's web-sys, or one
+  whose platform/vendor was deleted) has no earlier checksums to compare, so
+  the platform's patched crates (PlatformCrates.PatchedCrateNames: web-sys)
+  are forgotten in target/ then as well (CompiledCrates).
+  THE TESTS: Crates/ApplicationAddsCratesTests.cs (offline, tiny crates;
+  the patched web-sys compiled again after a fresh vendor folder; a
+  frontend reached through a symbolic link keeps its added crates; the
+  lock file and configuration never written while working out; git and
+  other-registry dependencies refused; left-behind staging folders
+  removed), Crates/AddedCratesWatcherTests.cs (the serve's watcher),
+  Crates/CrateConflictsTests.cs (made-up resolutions: the explanations,
+  and which second copies the browser build or the build machine reaches),
+  CargoTargetPlatformTests.cs (the conditions), CargoRequirementTests.cs,
+  and the opt-in network class (TESTING: a crate behind a feature of the
+  frontend, a conflict behind one, a symbolic link, a second windows-sys
+  only Windows needs, a build dependency's conflict, a crate added as
+  during a serve with no write to the frontend's cargo configuration or
+  lock file).
 
 THE SHARED CRATE'S RUST TESTS
 
@@ -1018,6 +1291,116 @@ packages of ONE Release build consumed from a local folder feed:
      ends, and --timeout does not apply to --dump-dom.)
 
 
+FILE SOURCES: THE MECHANISM
+===========================
+(consumer view: AGENT-README.txt, FILE SOURCES)
+
+THE RULE OF THE ARRANGEMENT (the repository owner's): the core libraries
+know the file-source INTERFACE only. Nothing in Core, the Backend package,
+BackendMapper or the templates names an add-in or a particular source; a
+source type comes from the backend's own code or from any assembly it
+references, named on ONE line, [assembly: WireFileSource(typeof(T), access)],
+which is also the registration.
+
+  - CORE (no web dependency): IFileSource (ListFiles, FindFile with a default
+    body, OpenReadAsync giving a readable, seekable stream of the listed
+    length), FileSourceFile (checks name, content type, length and a strong
+    ETag when made), WireFileSourceAttribute (on the assembly, AllowMultiple;
+    the fixed PathPrefix /api/file-sources; the name rules, the name made from
+    the type's name, the type rules over metadata), FileSourceAccess,
+    RegisteredFileSource and FileSourceRegistry. FromAssembly reads the lines
+    with ordinary reflection, checks each with the same Core rules the mapper
+    uses, and makes one instance per line with Activator.CreateInstance; every
+    problem is collected into ONE InvalidOperationException.
+  - BACKEND: AddPlatformBackend registers FileSourceRegistry as a singleton
+    whose factory (Internal/FileSourceRegistryFactory) reads the lines of
+    PlatformBackendOptions.BackendAssembly, otherwise of the assembly the
+    host's application name names - the request marker's assembly. An
+    application name that cannot be loaded gives an EMPTY registry (no line
+    can be on an assembly that is not there), so a backend without lines is
+    exactly as before. UsePlatformBackend asks for the service before it
+    touches the pipeline (a bad line fails the start-up), checks
+    ExcludedFileSources, and maps, after the frontend fallbacks and before
+    the unknown-API answer, two endpoints per served source with
+    MapMethods(GET, HEAD) - <path> (the list) and <path>/{**path} (a file) -
+    with AllowAnonymous or RequireAuthorization(policy), and
+    Internal/FileSourceEndpoint as metadata. A file is answered with
+    TypedResults.File(stream, type, lastModified, entityTag,
+    enableRangeProcessing: true) - the framework's own preconditions and
+    ranges - after the stream is checked (readable, seekable, the listed
+    length; moved to its start); HEAD swaps the response body for Stream.Null
+    while the result runs, so the headers are a GET's; an unsatisfiable range's
+    Content-Type and Content-Length are cleared afterwards, as
+    SeekableFileResultFilter does, so the status-code pages give it the
+    standard body. COMPRESSION (asked for by the coordinator of the 2026-11-28
+    work, for large SVG art): Internal/FileSourceCompression is the ONE rule
+    both sides apply - a GET without a Range header, of a type
+    PlatformResponseCompressionProvider.IsCompressedAnswer takes for a
+    [WireFile] answer, from a client ContentCodings accepts. FileAsync, before
+    the result runs, adds Vary: Accept-Encoding for a compressible type and,
+    when the rule says the answer will be compressed, passes the file's tag
+    as a WEAK EntityTagHeaderValue and enableRangeProcessing: false (no
+    Accept-Ranges; the request has no Range anyway); the framework's
+    preconditions then compare If-None-Match weakly (304 with the weak tag)
+    and If-Range strongly (never matches the weak tag: the whole file).
+    PlatformResponseCompressionProvider, for an endpoint carrying
+    FileSourceEndpoint, compresses only a 200 the same rule takes (then the
+    framework's own checks). HEAD is never compressed (its body is swapped
+    for Stream.Null, outside the compression body). The list follows the rule
+    as JSON.
+  - BACKENDMAPPER: Reading/FileSourceReader reads the lines as attribute DATA
+    from the MetadataLoadContext. The typeof argument resolves through the
+    context's resolver, so the source type's assembly must be beside the
+    backend (or in ReferencePaths); a type that cannot be resolved is a
+    MappingProblem, not an exception. The Core rules are applied to the
+    metadata-only type. Sources that need sign-in count for the sign-in
+    rules (SignInSeen). When any source is declared, an endpoint routed below
+    the prefix is a problem. BackendMap.FileSources holds FileSourceMap
+    entries ordered by name.
+  - THE GENERATOR: ViewBuilder.BuildFileSource (module name: the source name
+    with '-' made '_', through WireNames.RustIdentifier - a keyword is raw),
+    Templates/file_sources.sbn, written as file_sources.rs and declared in
+    mod.sbn only when there are sources. It imports from the shared crate
+    only client::{self, Auth, Method}, ApiResult and query::encode (the
+    client's types through the module, as api.rs does), and never the models,
+    so a contract type's name cannot collide with FileSourceEntry. The
+    reserved source names (Core) are the module names that would clash with
+    what the file imports or with Rust's own paths.
+
+THE TESTS. Core.Tests/FileSources (FileSourceFile, the registry from the test
+assembly's own lines and from declarations, every refusal) and
+Mapping/WireFileSourceAttributeTests.cs (the made names, the name rules).
+Backend.Tests/Serving/FileSourcesTests.cs over Backend.Tests.SampleBackend,
+whose WireDeclarations.cs declares the stand-in add-in's source three times
+(open; "members", signed in; "staff", a policy) and FaultyFileSource of its
+own (every way to break the stream contract): the list, every file answer,
+encoded names, ranges, 416, 304 / 412, If-Range, HEAD, 404s, 401 / 403,
+500s with the log, the compression (whole files of compressible types with
+a weak tag and Vary, an Ogg file and range, HEAD and error answers as they
+are, 304 with the weak tag, If-Range never matching it; and
+Internal/FileSourceCompressionTests.cs the rule), the log lines, the registry service,
+ServeFileSources off, ExcludedFileSources, an unknown exclusion and a bad
+line stopping the start-up (a bad line on an assembly made with
+AssemblyBuilder in the test, so no fixture carries it), and a backend
+without lines. BackendMapper.Tests: SampleBackend declares the add-in's
+source and one of its own named "type" (a raw module); BrokenBackend
+(BrokenFileSources.cs) every refused line and an action below the prefix;
+a copy of SampleBackend without the add-in's assembly beside it (the type
+cannot be read) and with it in ReferencePaths; RustClientGeneratorTests the
+generated text.
+
+PROVED BY HAND (2026-11-28, and again when file_sources.sbn, ViewBuilder's
+file-source view or the shared client's file functions change): the code
+generated from BackendMapper.Tests.SampleBackend, with a crate::money module,
+compiled in a scratch crate OUTSIDE the repository that names a copy of the
+shared crate by path and the platform's vendored crates (offline), calling
+every file-source function once: `cargo check --offline --target
+wasm32-unknown-unknown` with no error and no warning, and host `cargo test`
+of the address encoding (each segment on its own) and of FileSourceEntry
+reading the list JSON the backend writes. NOT proved by hand yet: the
+generated functions against a running backend in a browser.
+
+
 PACKAGING AND PUBLISHING
 ========================
 GeneratePackageOnBuild is true in every library, so every build emits fresh
@@ -1065,12 +1448,13 @@ What ships inside each nupkg:
     AGENT-README.txt         (the consumer guide, shared, from the repo root)
     THIRD-PARTY-NOTICES.txt  (the ROOT file - see NOTICES)
   and:
-    FrontendBuilder          the shared Rust crate's source and the
-                             platform's Cargo.lock (in the ASSEMBLY);
+    FrontendBuilder          the shared Rust crate's source, the
+                             platform's Cargo.lock and the list of web-sys's
+                             released features (in the ASSEMBLY);
                              tools/frontend-crates/platform-crates.zip and
                              THIRD-PARTY-NOTICES-PlatformCrates.txt;
                              buildTransitive/<id>.targets
-    BackendMapper            the four templates (in the assembly)
+    BackendMapper            the five templates (in the assembly)
     each host-tools package  tools/frontend-tools/<rid>/: dx, wasm-bindgen,
                              LICENSE-Dioxus.txt, LICENSE-WasmBindgen.txt,
                              THIRD-PARTY-NOTICES-Dioxus.txt,
@@ -1097,6 +1481,7 @@ THE MAINTAINER TOOL: LibraryChecker
     dotnet run --project libs/CodeBrix.WebPlatform.LibraryChecker -- <check>
     ... -- notices --write                         (regenerate the notices)
     ... -- revendor | revendor-tools               (re-vendor; network)
+    ... -- patch-web-sys                           (web-sys by rule; offline)
     ... -- proof                                   (Node-free proof; Docker)
 
 It finds the repository root by walking up to the folder that holds
@@ -1117,7 +1502,12 @@ header; its tests run every check too. The checks, by group:
              tools' Cargo.lock files name, untouched; git ignores no file of
              the vendored trees or the tool sources
   patches    each tool source is its crates.io archive plus the numbered
-             patches recorded for it, byte for byte (one check per tool)
+             patches recorded for it, byte for byte (one check per tool);
+             and the platform's web-sys is what the release rule makes from
+             its crates.io archive, reproduced offline, differs from the
+             archive ONLY by removed #[cfg(web_sys_unstable_apis)] lines and
+             its checksum file (checked independently of the rule), and its
+             two generated records are current
   licenses   the platform's crates compiled into a platform application (the
              wasm32 build of the crate set) against the strictest tier; all
              of the platform's crates against the vendored tier; each tool's
@@ -1169,7 +1559,10 @@ VENDORED SNAPSHOTS
 ==================
 Rust/vendor (the platform's crates) and tools/dx-native-tools/sources/vendor
 (the tools' crates) are point-in-time snapshots, exactly as crates.io
-published them. They are never edited:
+published them - with ONE exception, the platform's web-sys, which the
+maintainer tool patches BY RULE, change notices included (THE ONE PATCHED
+PLATFORM CRATE: web-sys).
+They are never edited by hand:
   - `cargo vendor` records a checksum for every file, and cargo refuses to
     build from a crate whose files no longer match;
   - `LibraryChecker vendor` reports any modified, missing or added file.
@@ -1183,8 +1576,18 @@ operating systems, build-time helpers and optional dependencies included. So
 the folders hold far more than what is linked.
 
 THE CRATE SET decides the platform's crates: Rust/platform-crates/Cargo.toml
-names the shared crate (as a path dependency) and every Dioxus feature an
-application may use, and its Cargo.lock fixes the versions. Adding a crate or
+names the shared crate (as a path dependency), every Dioxus feature an
+application may use and the crates offered to every frontend by name (an
+XML reader, roxmltree, approved by the owner at its version 2026-11-28: it
+reads XML, it does not write it; it needs only memchr, which the set
+carries; and DEFLATE / zlib / gzip, flate2, approved by the owner at its
+version 2026-11-28 so that every package that needs it uses one copy: the
+pure-Rust backend only; with it the set also carries miniz_oxide 0.8.9, a
+second version beside flate2's 0.9.1, because the WebGpu package's PNG
+decoder needs that line and a package may carry only the platform's versions
+of a crate the platform carries - it can go when that decoder moves on;
+Rust/vendoring/flate2/UPGRADE-README.txt), and its Cargo.lock fixes the
+versions. Adding a crate or
 a feature to what applications get offline is a change there, followed by
 `LibraryChecker revendor` - and it is a new crate set, so the owner approves it
 first.
@@ -1193,7 +1596,10 @@ first.
 PATCHES
 =======
 A third-party source may be changed only as a last resort and only with the
-repository owner's approval. The patched sources are the Dioxus CLI and the bundle splitter it uses
+repository owner's approval. PATCHES ARE FOR TOOLS ONLY - the crates compiled
+into applications are as crates.io published them - with ONE EXCEPTION the
+owner approved (2026-11-28): the platform's web-sys, patched BY RULE, not
+by hand (next section). The patched tool sources are the Dioxus CLI and the bundle splitter it uses
 (wasm-split-cli); each has its archive, patches and PATCH-NOTES.txt in a folder
 of its own under tools/dx-native-tools/vendoring/.
 
@@ -1221,6 +1627,120 @@ again from a pristine unpack of the archive (each patch is the difference
 between two successive states, so that they apply in order), update
 PATCH-NOTES.txt, run `LibraryChecker patches`, and rebuild the programs
 (tools/dx-native-tools/README.txt).
+
+THE ONE PATCHED PLATFORM CRATE: web-sys
+(the owner's rulings of 2026-11-28; consumer view: AGENT-README.txt, THE
+PLATFORM'S CRATES, WEB-SYS: THE RELEASED DECLARATIONS)
+  WHAT: crates.io's web-sys hides many declarations behind
+    `#[cfg(web_sys_unstable_apis)]`, one global build switch, all or nothing.
+    The platform's copy RELEASES every such declaration that only ADDS to the
+    crate; every one that REPLACES a stable form stays hidden for ever. The
+    platform never sets the switch, and an application should not.
+  HOW IT IS MADE: never by hand. `LibraryChecker patch-web-sys` (and
+    `revendor`, after cargo vendor) unpacks the pristine archive kept in
+    Rust/vendoring/web-sys, decides every `#[cfg(web_sys_unstable_apis)]` line
+    with the release rule (libs/.../WebSys/WebSysReleaseRule.cs: it reads the
+    generated source and PROVES each released declaration additive - no name
+    of a stable declaration in the same module, type or trait impl, no
+    replacing form (a cfg(not(web_sys_unstable_apis)) twin, or a declaration
+    binding the same JavaScript member as one), no new method that would hide
+    what a stable type reaches today through Deref (its stable ancestors,
+    js-sys, JsValue) or a trait item every web-sys type has, no new type
+    ambiguous with a prelude or js-sys name under `*` imports, no conversion
+    trait between two existing types, nothing that uses a type that stays
+    hidden; anything it cannot read stays hidden, and so does every `mod
+    name;` and every `use` but a private one inside a module the same line
+    releases), removes the released lines, puts THE CHANGE NOTICE (below) at
+    the top of every file that lost one, and changes nothing else - every
+    other file stays byte for byte as crates.io published it - and writes
+    .cargo-checksum.json again (its "package" entry stays the crates.io
+    checksum, which every Cargo.lock records, so no lock moves). The
+    doc lines saying "This API is unstable ..." stay: they are upstream's
+    words, and a released declaration is still one upstream may change in a
+    later web-sys release.
+  THE CHANGE NOTICE (Apache-2.0 section 4(b): modified files carry
+    prominent notices stating that they were changed): WebSysPatch
+    .ChangeNotice writes it, by rule, as the first lines of every modified
+    file and of no other: plain `//` line comments framed by two `// ====`
+    lines, saying that the file is modified from the crates.io release of
+    web-sys <version> by the CodeBrix.WebPlatform project, what was changed
+    (lines `#[cfg(web_sys_unstable_apis)]` removed from declarations that
+    only add to the stable interface), that nothing else in the file was
+    changed, and where every change is recorded (RELEASE-RECORD.txt, in this
+    repository, by its path and the repository's address). No person's name,
+    no date, no version of ours. Placed before everything - before the inner
+    attributes (`#![allow(...)]`) every binding file opens with - because a
+    comment is always valid there and changes nothing the compiler or
+    rustdoc sees (never `///` or `//!`); after a byte order mark or a
+    shebang line only, should a file have one. Its exact text is in
+    RELEASE-RECORD.txt. Only Rust source is patched (the tool stops on a
+    gate line in any other file).
+  THE LICENCE ELECTED FOR web-sys IS Apache-2.0 (of its "MIT OR
+    Apache-2.0"; the owner's ruling of 2026-11-28, and the gate's
+    preference in tools/licensing). How each condition of its section 4 is
+    met for the modified crate, wherever it is redistributed (this
+    package's archive, the add-ins' archives, applications' vendor
+    folders):
+      4(a) a copy of the licence: LICENSE-APACHE (with LICENSE-MIT) stays
+           inside the crate, unchanged, and the generated notices
+           reproduce it; the gate requires the file in the crate;
+      4(b) the change notice in every modified file (above), required
+           there and refused elsewhere by the gate; the change is also
+           stated in the notices header and the root THIRD-PARTY-NOTICES;
+      4(c) every copyright, patent, trademark and attribution notice is
+           kept: only exact gate lines are removed (the gate's line-by-line
+           comparison);
+      4(d) the crates.io release ships no NOTICE file; the gate fails on an
+           archive that does, so that a later release's NOTICE text is
+           carried (in the notices) before it is taken.
+    PATCH-NOTES.txt, THE LICENCE, says the same for the record.
+  THE RECORDS (generated, checked by `LibraryChecker patches`):
+    RELEASE-RECORD.txt lists every line, released or kept with its reason;
+    RELEASED-FEATURES.txt the cargo features whose files gained released
+    declarations, embedded in the FrontendBuilder assembly and read with
+    PlatformCrates.ReleasedWebSysFeatures, so that a package's own gate can
+    report which of them its crates name. PATCH-NOTES.txt says why.
+  THE GATE: the vendored web-sys is reproduced from the archive offline and
+    compared byte for byte, and, independently of the rule, compared with the
+    archive: only removed lines, each exactly `#[cfg(web_sys_unstable_apis)]`
+    (file by file), plus the one change notice - REQUIRED at the top of
+    every file that differs (which must be Rust source and must have lost at
+    least one such line) and REFUSED in every file that does not - and
+    nothing else; the number of files with the notice equals the number the
+    rule modifies; LICENSE-APACHE is in the crate and the archive has no
+    NOTICE file (WebSysPatchCheck.LicenceConditions); and in every file that has a
+    `#[cfg(not(web_sys_unstable_apis))]` form, no such line removed from a
+    TWIN of one - a declaration with the same Rust name, or binding the same
+    JavaScript name (js_name, getter or setter name) in the same js_class;
+    plain text, the attribute lines and the declaration's first line
+    (WebSysPatch.ReplacingFormsKept). This second check does not use the
+    rule, so a rule bug that released a replacing form fails the gate.
+    Proved by hand when it was made (2026-11-28): the crate with EVERY
+    web-sys feature checks and builds for wasm32-unknown-unknown without the
+    switch (and checks on the host), with released declarations named from a
+    crate of its own (and the same crate fails against the pristine archive);
+    the platform's crate set, the shared crate and the WorkSite frontend
+    check for wasm32; the WebGpu, Graphics, Animation and Audio crates (wgpu
+    with them) check for wasm32 and the host against it. Proved again when
+    the change notices were added: every feature checks and builds for
+    wasm32 and checks on the host with 0 warnings, and web-sys's rustdoc
+    output (every feature, wasm32) is the same as without the notices but
+    for the source-view pages and the line numbers the "source" links point
+    at.
+  CARGO DOES NOT COMPILE A CHANGED VENDORED CRATE AGAIN BY ITSELF: a crate
+    from a directory source is fingerprinted by name and version only, so a
+    frontend's target/ would keep the pristine web-sys after an upgrade to a
+    platform that patches it. MaterializeAsync therefore removes cargo's
+    record of every crate whose .cargo-checksum.json changed under the same
+    version when it rewrites the vendor folder (Crates/CompiledCrates.cs;
+    both of cargo's target layouts; MaterializeResult.RecompiledCrates), and
+    Crates/ApplicationAddsCratesTests.cs proves on the installed cargo that
+    the new content is compiled.
+  ADD-INS: a package that brings a crate bundle carries web-sys only as the
+    platform's copy (its master); a copy of crates.io's web-sys 0.3.x of the
+    same version breaks the strict rule (different content).
+  MOVING TO ANOTHER web-sys: Rust/vendoring/web-sys/UPGRADE-README.txt - it
+    is the repository owner's decision, never routine.
 
 
 UPGRADING A VENDORED LIBRARY (generic procedure)
@@ -1273,7 +1793,10 @@ assemblies (the SignalR client's origin, with its licence text), and an entry
 for each piece of third-party software a package CARRIES - the platform's
 crates (FrontendBuilder) and dx and wasm-bindgen (host tools) - with the
 accepted exceptions stated plainly and a pointer to the GENERATED notices that
-travel with them. Never paste generated text into it.
+travel with them. Never paste generated text into it. Its entry for the
+platform's crates says that the licence elected for the one modified crate,
+web-sys, is Apache-2.0 and how each condition of that licence's section 4 is
+met (THE ONE PATCHED PLATFORM CRATE: web-sys, above, has the detail).
 
 THE GENERATED FILES (written by `LibraryChecker notices --write` from the
 same licence audits the gate judges; each is a hand-written header plus the
@@ -1689,9 +2212,15 @@ The mapper
     session-refresh action) is DECLARED in the backend with a Core attribute
     the backend can also read back at run time, so that there is one source.
   - A rule that depends on sign-in (the marker and the refresh action are
-    required only then) counts actions and hubs that need sign-in even when
-    they were dropped for other problems (MapContext.SignInSeen), so that
-    every problem is still reported in one pass.
+    required only then) counts actions, hubs and file sources that need
+    sign-in even when they were dropped for other problems
+    (MapContext.SignInSeen), so that every problem is still reported in one
+    pass.
+  - A rule about a declaration that both the mapper (metadata only) and the
+    backend (at run time) apply is written ONCE, in Core, over what a type's
+    metadata says (WireFileSourceAttribute.DescribeTypeProblem,
+    DescribeNameProblem, DefaultName), and both call it: the two can never
+    disagree about what is a valid file source.
 
 Rust (the shared crate)
   - No dependency on any application's types: what only the application

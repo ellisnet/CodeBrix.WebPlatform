@@ -314,8 +314,10 @@ public sealed class PlatformFrontend
     /// builds the backend in Release when <see cref="PlatformFrontendOptions.BackendProjectPath"/>
     /// is set, maps it with BackendMapper, writes the generated client code into
     /// <c>src/generated</c>, the shared Rust crate into <c>platform/codebrix-webplatform</c>,
-    /// the crates into <see cref="PlatformFrontendOptions.VendorDirectory"/> (<c>platform/vendor</c>, for
-    /// <see cref="CrateMode.PlatformCratesOnly"/>; unpacked only when an archive changed), and
+    /// the crates into <see cref="PlatformFrontendOptions.VendorDirectory"/> (<c>platform/vendor</c>, in
+    /// both crate modes; unpacked only when an archive changed; for
+    /// <see cref="CrateMode.ApplicationAddsCrates"/> with the crates each frontend adds from
+    /// crates.io beside them, a conflict with a provided crate refused), and
     /// the cargo configuration into <c>.cargo/config.toml</c>. A frontend without a
     /// <c>Cargo.lock</c> gets the platform's as its starting point. With several applications
     /// (<see cref="PlatformFrontendOptions.Applications"/>) the backend is built and mapped once
@@ -341,8 +343,8 @@ public sealed class PlatformFrontend
     /// wherever it comes from, and a bundle must not bring a version of a crate that the
     /// platform or another bundle carries in a different version; otherwise nothing is written
     /// and the exception names each such crate, the versions and the packages. For
-    /// <see cref="CrateMode.ApplicationAddsCrates"/> the same check is made and nothing is
-    /// unpacked (cargo fetches the bundles' crates like any other).
+    /// <see cref="CrateMode.ApplicationAddsCrates"/> the same holds, and the crates the frontend
+    /// adds sit beside them.
     /// </para>
     /// </summary>
     /// <param name="cancellationToken">Stops the backend build.</param>
@@ -352,7 +354,9 @@ public sealed class PlatformFrontend
     /// the backend does not build, its contract is not fully declared (the message lists every
     /// problem; the inner exception is BackendMapper's), an output folder or the cargo
     /// configuration holds files this library did not write, the platform's crates are not
-    /// beside the build program, the registered crate bundles break the strict rule, or a
+    /// beside the build program, the registered crate bundles break the strict rule, in
+    /// <see cref="CrateMode.ApplicationAddsCrates"/> a frontend's crates conflict with the
+    /// provided ones (the message explains each conflict) or cannot be worked out, or a
     /// frontend's <c>Dioxus.toml</c> sets <c>tailwind_input</c> / <c>tailwind_output</c> to
     /// another path than the fixed one (checked first, before anything is written).</exception>
     public async Task<MaterializeResult> MaterializeAsync(CancellationToken cancellationToken = default)
@@ -382,9 +386,8 @@ public sealed class PlatformFrontend
             throw new FrontendBuildException(exception.Message, exception);
         }
 
-        var (vendorChanged, bundles) = MaterializeVendor();
-        var vendored = Options.CrateMode == CrateMode.PlatformCratesOnly ? PlatformCrates.ReadVendoredCrates(Options.VendorDirectory) : null;
-        var results = new List<MaterializeResult>();
+        var (vendorChanged, bundles, changedCrates) = MaterializeVendor();
+        var written = new List<(ApplicationPlan Plan, IReadOnlyList<string> Generated, IReadOnlyList<string> Shared, bool ConfigurationWritten, bool LockWritten)>();
         foreach (var plan in _plans)
         {
             IReadOnlyList<string> generated;
@@ -400,7 +403,19 @@ public sealed class PlatformFrontend
             }
 
             var (configurationWritten, lockWritten) = MaterializeCargoFiles(plan);
+            written.Add((plan, generated, shared, configurationWritten, lockWritten));
+        }
+
+        var added = Options.CrateMode == CrateMode.ApplicationAddsCrates
+            ? await AddCratesAsync(_plans, bundles, cancellationToken).ConfigureAwait(false)
+            : (Changed: false, Folders: (IReadOnlyDictionary<ApplicationPlan, IReadOnlyList<string>>)new Dictionary<ApplicationPlan, IReadOnlyList<string>>());
+        vendorChanged |= added.Changed;
+        var vendored = PlatformCrates.ReadVendoredCrates(Options.VendorDirectory);
+        var results = new List<MaterializeResult>();
+        foreach (var (plan, generated, shared, configurationWritten, lockWritten) in written)
+        {
             var lockFile = await KeepLockFileInStepAsync(plan, lockWritten ? null : vendored, cancellationToken).ConfigureAwait(false);
+            var forgotten = CompiledCrates.Forget(plan.TargetDirectory, changedCrates);
             EnsureFrontendIgnoreFiles(plan);
             var (stylesheet, stylesheetMessage) = await EnsureStylesheetAsync(plan, cancellationToken).ConfigureAwait(false);
             var result = new MaterializeResult(map, generated, shared, vendorChanged, configurationWritten, lockWritten, stylesheet, stylesheetMessage)
@@ -412,18 +427,26 @@ public sealed class PlatformFrontend
                 StaleLockFileEntries = lockFile.Stale,
                 LockFileUpdateCommand = lockFile.Command,
                 LockFileWarning = lockFile.Warning,
+                AddedCrates = added.Folders.TryGetValue(plan, out var folders) ? AddedCrates.Describe(Options.VendorDirectory, folders) : Array.Empty<string>(),
+                RecompiledCrates = forgotten > 0 ? changedCrates : Array.Empty<string>(),
             };
             results.Add(result);
             var subject = plan.IsOneOfSeveral ? plan.Subject + ": " : string.Empty;
             _runner.Say(result.WasUpToDate
                 ? $"  {subject}the generated client code, the shared crate and the crates were already up to date."
                 : $"  {subject}wrote {generated.Count} generated file(s) and {shared.Count} shared-crate file(s)"
-                    + (vendorChanged ? (Options.CrateMode == CrateMode.PlatformCratesOnly ? ", the crates" : ", removed the platform's vendor folder") : string.Empty)
+                    + (vendorChanged ? ", the crates" : string.Empty)
+                    + (result.AddedCrates.Count > 0 ? $" (with {result.AddedCrates.Count} crate(s) the frontend adds from crates.io)" : string.Empty)
                     + (configurationWritten ? ", the cargo configuration" : string.Empty)
                     + (lockWritten ? ", a starting Cargo.lock" : string.Empty)
                     + (lockFile.Repairs.Count > 0 ? ", Cargo.lock brought in step (" + string.Join(", ", lockFile.Repairs) + ")" : string.Empty)
                     + (stylesheet == StylesheetOutcome.Generated ? ", the Tailwind stylesheet" : string.Empty)
                     + ".");
+            if (result.RecompiledCrates.Count > 0)
+            {
+                _runner.Say($"  {subject}the content of {string.Join(", ", result.RecompiledCrates)} may differ from what this frontend compiled before under the same version: cargo compiles {(result.RecompiledCrates.Count == 1 ? "it" : "them")} again on the next build.");
+            }
+
             if (result.StylesheetMissing)
             {
                 _runner.Say("  " + stylesheetMessage);
@@ -484,22 +507,15 @@ public sealed class PlatformFrontend
     }
 
     /// <summary>
-    /// Checks the registered crate bundles against the platform's crates and, for
-    /// <see cref="CrateMode.PlatformCratesOnly"/>, makes the one vendor folder hold all of them
-    /// (for <see cref="CrateMode.ApplicationAddsCrates"/> a vendor folder this library wrote is
-    /// removed).
+    /// Checks the registered crate bundles against the platform's crates and makes the one vendor
+    /// folder hold all of them (in both crate modes), and says which crates' content changed
+    /// under the same version.
     /// </summary>
-    private (bool VendorChanged, IReadOnlyList<CrateBundleOutcome> Bundles) MaterializeVendor()
+    private (bool VendorChanged, IReadOnlyList<CrateBundleOutcome> Bundles, IReadOnlyList<string> ChangedCrates) MaterializeVendor()
     {
         var vendor = Options.VendorDirectory;
         var registered = CrateBundlesOverride ?? CrateBundles.Registered;
         var archive = PlatformCrates.GetArchivePath(_toolsBaseDirectory);
-        if (Options.CrateMode != CrateMode.PlatformCratesOnly)
-        {
-            var bundles = registered.Count == 0 ? Array.Empty<CrateBundleOutcome>() : CrateBundleMerge.Check(archive, registered).Outcomes;
-            return (PlatformCrates.Remove(vendor), bundles);
-        }
-
         var merge = CrateBundleMerge.Check(archive, registered);
         if (!File.Exists(Path.Combine(vendor, PlatformCrates.StampFileName)))
         {
@@ -508,7 +524,88 @@ public sealed class PlatformFrontend
                 : "  writing the platform's crates and the registered crate bundles into the frontend ...");
         }
 
-        return (PlatformCrates.ExtractTo(merge, vendor), merge.Outcomes);
+        var changed = PlatformCrates.ExtractTo(merge, vendor, out var changedCrates);
+        return (changed, merge.Outcomes, changedCrates);
+    }
+
+    /// <summary>
+    /// <see cref="CrateMode.ApplicationAddsCrates"/>: works out, for each of the given
+    /// applications, the crates its frontend adds from crates.io (see <see cref="AddedCrates"/>)
+    /// and puts them into the vendor folder beside the provided crates.
+    /// </summary>
+    /// <exception cref="FrontendBuildException">A frontend's crates conflict with the provided
+    /// ones (the message explains each conflict), or cannot be worked out.</exception>
+    private async Task<(bool Changed, IReadOnlyDictionary<ApplicationPlan, IReadOnlyList<string>> Folders)> AddCratesAsync(IReadOnlyList<ApplicationPlan> plans, IReadOnlyList<CrateBundleOutcome> bundles, CancellationToken cancellationToken)
+    {
+        var providerOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var bundle in bundles)
+        {
+            foreach (var crate in bundle.AddedCrates)
+            {
+                providerOf[crate] = $"the crate bundle '{bundle.Name}' of {bundle.Origin}";
+            }
+        }
+
+        var resolved = new List<(string Frontend, AddedCratesOutcome Outcome)>();
+        var folders = new Dictionary<ApplicationPlan, IReadOnlyList<string>>();
+        try
+        {
+            foreach (var plan in plans)
+            {
+                var outcome = await AddedCrates.ResolveAsync(_runner, plan, Options.VendorDirectory, providerOf, cancellationToken).ConfigureAwait(false);
+                resolved.Add((AddedCrates.FrontendKey(Options.VendorDirectory, plan.FrontendDirectory), outcome));
+                folders[plan] = outcome.Folders;
+            }
+        }
+        catch
+        {
+            foreach (var (_, outcome) in resolved)
+            {
+                AddedCrates.Discard(outcome);
+            }
+
+            throw;
+        }
+
+        return (AddedCrates.Merge(Options.VendorDirectory, resolved), folders);
+    }
+
+    /// <summary>
+    /// Before dx, in <see cref="CrateMode.ApplicationAddsCrates"/>: brings the added crates in
+    /// step with the frontends' crates again (a crate added to a Cargo.toml since the last
+    /// materialize is fetched; nothing is fetched when the vendor folder already serves them).
+    /// </summary>
+    private async Task RefreshAddedCratesAsync(IReadOnlyList<ApplicationPlan> plans, CancellationToken cancellationToken)
+    {
+        if (Options.CrateMode != CrateMode.ApplicationAddsCrates || !File.Exists(Path.Combine(Options.VendorDirectory, PlatformCrates.StampFileName)))
+        {
+            return;
+        }
+
+        var registered = CrateBundlesOverride ?? CrateBundles.Registered;
+        var bundles = CrateBundleMerge.Check(PlatformCrates.GetArchivePath(_toolsBaseDirectory), registered).Outcomes;
+        await AddCratesAsync(plans, bundles, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>How long a frontend's Cargo.toml must stay unchanged, while dx serve runs, before the crates it adds are worked out again.</summary>
+    internal static readonly TimeSpan AddedCratesWatchDelay = TimeSpan.FromMilliseconds(750);
+
+    /// <summary>
+    /// While dx serve runs, in <see cref="CrateMode.ApplicationAddsCrates"/>: the frontend's
+    /// Cargo.toml changed, so the crates it adds are worked out again (fetched into the vendor
+    /// folder; a conflict throws, with the explanation). The frontend's cargo configuration is
+    /// never replaced meanwhile (see <see cref="AddedCrates"/>), so dx's own builds are not
+    /// disturbed.
+    /// </summary>
+    /// <returns>A sentence about what was done.</returns>
+    internal async Task<string> RefreshAddedCratesWhileServingAsync(ApplicationPlan plan, CancellationToken cancellationToken)
+    {
+        var registered = CrateBundlesOverride ?? CrateBundles.Registered;
+        var bundles = CrateBundleMerge.Check(PlatformCrates.GetArchivePath(_toolsBaseDirectory), registered).Outcomes;
+        var (changed, folders) = await AddCratesAsync(new[] { plan }, bundles, cancellationToken).ConfigureAwait(false);
+        var added = folders.TryGetValue(plan, out var list) ? AddedCrates.Describe(Options.VendorDirectory, list) : Array.Empty<string>();
+        return (changed ? "the vendor folder was brought in step" : "nothing new was needed")
+            + $" ({added.Count} crate(s) the frontend adds from crates.io); dx builds with them on its next rebuild (save a source file to start one).";
     }
 
     /// <summary>The cargo configuration of one frontend, and a starting Cargo.lock when it has none.</summary>
@@ -529,9 +626,9 @@ public sealed class PlatformFrontend
     }
 
     /// <summary>
-    /// Compares a frontend's Cargo.lock with the vendor folder (<see cref="CrateMode.PlatformCratesOnly"/>
-    /// only; nothing is done in the other mode, where cargo takes crates from crates.io, which
-    /// keeps every version a lock file names). Entries that name a version of a crate the folder
+    /// Compares a frontend's Cargo.lock with the vendor folder (both crate modes build offline
+    /// from it; in <see cref="CrateMode.ApplicationAddsCrates"/> it also holds the crates the
+    /// frontend adds). Entries that name a version of a crate the folder
     /// holds only in other versions are STALE. A lock file with the marker line has exactly those
     /// entries updated by cargo (<c>cargo update --offline -p ...</c> in the frontend folder, after
     /// the vendor folder and the cargo configuration are written); one without the marker is
@@ -631,7 +728,7 @@ public sealed class PlatformFrontend
     /// <summary>
     /// Refuses to start dx while a frontend's Cargo.lock names a version of a crate the vendor
     /// folder holds only in other versions: the offline build would fail with cargo's message,
-    /// and this one says what to run (<see cref="CrateMode.PlatformCratesOnly"/> only).
+    /// and this one says what to run (both crate modes).
     /// </summary>
     /// <exception cref="FrontendBuildException">A lock file has stale entries.</exception>
     internal void RequireLockFilesInStep() => RequireLockFilesInStep(_plans);
@@ -640,7 +737,7 @@ public sealed class PlatformFrontend
     /// <exception cref="FrontendBuildException">A lock file has stale entries.</exception>
     private void RequireLockFilesInStep(IEnumerable<ApplicationPlan> plans)
     {
-        if (Options.CrateMode != CrateMode.PlatformCratesOnly || !File.Exists(Path.Combine(Options.VendorDirectory, PlatformCrates.StampFileName)))
+        if (!File.Exists(Path.Combine(Options.VendorDirectory, PlatformCrates.StampFileName)))
         {
             return;
         }
@@ -762,6 +859,7 @@ public sealed class PlatformFrontend
             RequireFixedStylesheetPaths(plan, "dx was not started.");
         }
 
+        await RefreshAddedCratesAsync(plans, cancellationToken).ConfigureAwait(false);
         RequireLockFilesInStep(plans);
         var needsWasmOpt = plans.Any(p => ShrinkPlan.Decide(configuration, Options.Shrink, p.WasmSplit).NeedsWasmOpt);
         await RequirePrerequisitesAsync("The build", needsWasmOpt, cancellationToken).ConfigureAwait(false);
@@ -1174,6 +1272,7 @@ public sealed class PlatformFrontend
         var plan = FindPlan(applicationName, forServe: true);
         var frontend = RequireFrontend(plan);
         RequireFixedStylesheetPaths(plan, "dx was not started.");
+        await RefreshAddedCratesAsync(new[] { plan }, cancellationToken).ConfigureAwait(false);
         RequireLockFilesInStep(new[] { plan });
         await RequirePrerequisitesAsync("dx serve", false, cancellationToken).ConfigureAwait(false);
         var tools = FindHostTools();
@@ -1192,6 +1291,9 @@ public sealed class PlatformFrontend
 
         EnsureFrontendIgnoreFiles(plan);
         _runner.Say($"Starting dx serve{(plan.IsOneOfSeveral ? " for " + plan.Subject : string.Empty)} (Ctrl+C stops it) ...");
+        using var watcher = Options.CrateMode == CrateMode.ApplicationAddsCrates
+            ? AddedCratesWatcher.Start(plan.FrontendDirectory, token => RefreshAddedCratesWhileServingAsync(plan, token), _runner.Say, AddedCratesWatchDelay, cancellationToken)
+            : null;
         var result = await _runner.RunAsync(tools.DxPath, arguments, frontend, CreateDxEnvironment(tools, plan), cancellationToken: cancellationToken).ConfigureAwait(false);
         return result.ExitCode;
     }

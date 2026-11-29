@@ -19,9 +19,9 @@
       conflict. FOR NOW all three are UNPUBLISHED versions (see MAINTAINER-README.txt, THE PACKAGES); they move to
       published versions before the sample is released.
     -->
-    <WebPlatformPackageVersion>1.0.332.623</WebPlatformPackageVersion>
-    <WebGpuPackageVersion>1.0.332.652</WebGpuPackageVersion>
-    <AudioPackageVersion>1.0.332.1300</AudioPackageVersion>
+    <WebPlatformPackageVersion>1.0.333.404</WebPlatformPackageVersion>
+    <WebGpuPackageVersion>1.0.333.430</WebGpuPackageVersion>
+    <AudioPackageVersion>1.0.333.413</AudioPackageVersion>
   </PropertyGroup>
 
   <ItemGroup>

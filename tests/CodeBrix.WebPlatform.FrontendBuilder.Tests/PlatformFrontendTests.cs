@@ -567,9 +567,12 @@ public class PlatformFrontendTests
     [Fact]
     public async Task MaterializeAsync_lets_an_application_add_crates_from_crates_io()
     {
+        Assert.SkipUnless(VendoredCrates.CargoIsInstalled, "cargo is not installed on this machine.");
+
         //Arrange
         using var folder = new TempFolder();
         var options = Frontends.CreateOptions(folder);
+        folder.Write("frontend/src/lib.rs", "pub fn nothing() {}\n");
         var frontend = Create(options, folder);
         await frontend.MaterializeAsync(TestContext.Current.CancellationToken);
         options.CrateMode = CrateMode.ApplicationAddsCrates;
@@ -578,12 +581,14 @@ public class PlatformFrontendTests
         var result = await frontend.MaterializeAsync(TestContext.Current.CancellationToken);
 
         //Assert
-        result.VendorChanged.Should().BeTrue("the vendor folder the platform wrote is removed");
-        Directory.Exists(options.VendorDirectory).Should().BeFalse();
+        result.VendorChanged.Should().BeFalse("the platform's crates stay where they are");
+        result.CargoConfigurationWritten.Should().BeTrue();
+        result.AddedCrates.Should().BeEmpty("the frontend needs nothing the vendor folder lacks, so nothing is fetched");
+        Directory.Exists(options.VendorDirectory).Should().BeTrue();
         var configuration = File.ReadAllText(options.CargoConfigurationFile);
         configuration.Should().Contain("CrateMode.ApplicationAddsCrates");
-        configuration.Should().NotContain("[source.");
-        configuration.Should().NotContain("offline");
+        configuration.Should().Contain("[source.crates-io]\nreplace-with = \"codebrix-webplatform-crates\"");
+        configuration.Should().Contain("[net]\noffline = true\n");
     }
 
     [Fact]

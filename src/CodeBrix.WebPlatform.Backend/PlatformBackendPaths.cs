@@ -1,3 +1,5 @@
+using CodeBrix.WebPlatform.Core.Mapping;
+
 namespace CodeBrix.WebPlatform.Backend;
 
 /// <summary>The addresses and the fixed names the platform's rules are about.</summary>
@@ -15,6 +17,14 @@ public static class PlatformBackendPaths
     /// <see cref="Api"/> so that a session cookie scoped to <c>/api</c> reaches the hubs.
     /// </summary>
     public const string Hubs = "/api/hubs";
+
+    /// <summary>
+    /// The prefix of every file source's address (see <see cref="PlatformBackendOptions.ServeFileSources"/>):
+    /// <c>/api/file-sources/&lt;name&gt;</c> answers a source's list of files and
+    /// <c>/api/file-sources/&lt;name&gt;/&lt;file name&gt;</c> one of its files. The same value
+    /// as <see cref="WireFileSourceAttribute.PathPrefix"/>, which the generated frontend code uses.
+    /// </summary>
+    public const string FileSources = WireFileSourceAttribute.PathPrefix;
 
     /// <summary>
     /// The name of the offline file. While a file of this name is in the web root

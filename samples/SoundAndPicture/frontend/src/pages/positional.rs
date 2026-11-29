@@ -137,7 +137,7 @@ impl Scene for TopView {
         let mut world = self.world.borrow_mut();
         let [fx, fz] = world.forward();
         match input {
-            CanvasInput::KeyDown { key } => match key.as_str() {
+            CanvasInput::KeyDown { key, .. } => match key.as_str() {
                 "ArrowUp" | "w" | "W" => {
                     world.camera[0] += fx * 0.5;
                     world.camera[1] += fz * 0.5;

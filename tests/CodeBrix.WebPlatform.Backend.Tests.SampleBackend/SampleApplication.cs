@@ -16,14 +16,20 @@ public static class SampleApplication
     /// <summary>The value of <c>[assembly: WireRequestMarker]</c> in this assembly.</summary>
     public const string RequestMarker = "SampleBackend";
 
-    /// <summary>Controllers, the stand-in sign-in scheme, authorization and SignalR.</summary>
+    /// <summary>The authorization policy the "staff" file source demands.</summary>
+    public const string StaffPolicy = "staff";
+
+    /// <summary>The one user the <see cref="StaffPolicy"/> lets in.</summary>
+    public const string StaffUser = "boss";
+
+    /// <summary>Controllers, the stand-in sign-in scheme, authorization (with <see cref="StaffPolicy"/>) and SignalR.</summary>
     /// <param name="services">The services.</param>
     public static void AddServices(IServiceCollection services)
     {
         services.AddControllers().AddApplicationPart(typeof(SampleApplication).Assembly);
         services.AddAuthentication(HeaderSignInHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, HeaderSignInHandler>(HeaderSignInHandler.SchemeName, null);
-        services.AddAuthorization();
+        services.AddAuthorization(options => options.AddPolicy(StaffPolicy, policy => policy.RequireUserName(StaffUser)));
         services.AddSignalR();
     }
 

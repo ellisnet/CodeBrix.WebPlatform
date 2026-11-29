@@ -21,7 +21,7 @@
       (build/SoundAndPicture.BuildFrontend). FOR NOW an UNPUBLISHED version (see MAINTAINER-README.txt, THE PACKAGES);
       it moves to the published version before the sample is released.
     -->
-    <WebPlatformPackageVersion>1.0.332.623</WebPlatformPackageVersion>
+    <WebPlatformPackageVersion>1.0.333.404</WebPlatformPackageVersion>
   </PropertyGroup>
 
   <ItemGroup>

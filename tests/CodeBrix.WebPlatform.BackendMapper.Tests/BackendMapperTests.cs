@@ -336,6 +336,90 @@ public class BackendMapperTests
     }
 
     [Fact]
+    public void Map_reads_the_file_sources_the_backend_declares_whose_types_may_live_in_another_assembly()
+    {
+        //Act
+        var sources = Backends.Sample.FileSources;
+
+        //Assert
+        sources.Select(s => s.Name).Should().Equal("sample-art", "type");
+        var art = sources[0];
+        art.ClrName.Should().Be("CodeBrix.WebPlatform.Tests.FileSourceAddIn.SampleArtFileSource");
+        art.AssemblyName.Should().Be("CodeBrix.WebPlatform.Tests.FileSourceAddIn");
+        art.Path.Should().Be("/api/file-sources/sample-art");
+        art.RequiresSignIn.Should().BeFalse();
+        art.Policy.Should().BeNull();
+        var staff = sources[1];
+        staff.ClrName.Should().Be("SampleBackend.FileSources.StaffReports");
+        staff.AssemblyName.Should().Be("CodeBrix.WebPlatform.BackendMapper.Tests.SampleBackend");
+        staff.RequiresSignIn.Should().BeTrue();
+        staff.Policy.Should().Be("staff");
+    }
+
+    [Fact]
+    public void Map_reads_no_file_source_from_a_backend_that_declares_none()
+        => BackendMapper.Map(new BackendMapOptions { AssemblyPath = typeof(ApiProblem).Assembly.Location }).FileSources.Should().BeEmpty();
+
+    [Fact]
+    public void Map_reports_every_file_source_declaration_that_cannot_be_used()
+    {
+        //Act
+        Action act = () => BackendMapper.Map(new BackendMapOptions { AssemblyPath = Backends.BrokenPath });
+
+        //Assert
+        var problems = act.Should().Throw<BackendMapException>().Which.Problems.Select(p => p.ToString()).ToList();
+        problems.Should().Contain(p => p.StartsWith("[assembly: WireFileSource(typeof(Unmarked))]:") && p.Contains("does not implement CodeBrix.WebPlatform.Core.FileSources.IFileSource"));
+        problems.Should().Contain(p => p.StartsWith("[assembly: WireFileSource(typeof(AbstractArt))]:") && p.Contains("not abstract"));
+        problems.Should().Contain(p => p.StartsWith("[assembly: WireFileSource(typeof(FolderArt))]:") && p.Contains("no public constructor without parameters"));
+        problems.Should().Contain(p => p.StartsWith("[assembly: WireFileSource(typeof(GoodArt))]:") && p.Contains("'Bad Name' may only have lowercase letters"));
+        problems.Should().Contain(p => p.StartsWith("[assembly: WireFileSource(typeof(GoodArt))]:") && p.Contains("'client' is reserved"));
+        problems.Should().Contain(p => p.StartsWith("[assembly: WireFileSource(typeof(GoodArt))]:") && p.Contains("does not say who may call"));
+        problems.Should().Contain(p => p.StartsWith("[assembly: WireFileSource(typeof(GoodArt))]:") && p.Contains("Policy needs FileSourceAccess.Authorize"));
+        problems.Should().Contain(p => p.StartsWith("[assembly: WireFileSource(typeof(GoodArt))]:") && p.Contains("two file sources are named 'twice'"));
+        problems.Should().Contain(p => p.StartsWith("ArtShadowController.Cover:") && p.Contains("below /api/file-sources"));
+        problems.Count(p => p.StartsWith("[assembly: WireFileSource")).Should().Be(8);
+    }
+
+    [Fact]
+    public void Map_says_so_when_the_assembly_of_a_file_source_type_is_not_beside_the_backend()
+    {
+        //Arrange
+        using var folder = new TempFolder();
+        foreach (var name in new[] { "CodeBrix.WebPlatform.BackendMapper.Tests.SampleBackend.dll", "CodeBrix.WebPlatform.Core.dll" })
+        {
+            File.Copy(Path.Combine(AppContext.BaseDirectory, name), Path.Combine(folder.Path, name));
+        }
+
+        //Act
+        Action act = () => BackendMapper.Map(new BackendMapOptions { AssemblyPath = Path.Combine(folder.Path, "CodeBrix.WebPlatform.BackendMapper.Tests.SampleBackend.dll") });
+
+        //Assert
+        var problems = act.Should().Throw<BackendMapException>().Which.Problems.Select(p => p.ToString()).ToList();
+        problems.Should().ContainSingle(p => p.StartsWith("[assembly: WireFileSource]:") && p.Contains("cannot be read") && p.Contains("BackendMapOptions.ReferencePaths"));
+    }
+
+    [Fact]
+    public void Map_finds_the_assembly_of_a_file_source_type_in_the_reference_paths()
+    {
+        //Arrange
+        using var folder = new TempFolder();
+        foreach (var name in new[] { "CodeBrix.WebPlatform.BackendMapper.Tests.SampleBackend.dll", "CodeBrix.WebPlatform.Core.dll" })
+        {
+            File.Copy(Path.Combine(AppContext.BaseDirectory, name), Path.Combine(folder.Path, name));
+        }
+
+        //Act
+        var map = BackendMapper.Map(new BackendMapOptions
+        {
+            AssemblyPath = Path.Combine(folder.Path, "CodeBrix.WebPlatform.BackendMapper.Tests.SampleBackend.dll"),
+            ReferencePaths = { Path.Combine(AppContext.BaseDirectory, "CodeBrix.WebPlatform.Tests.FileSourceAddIn.dll") },
+        });
+
+        //Assert
+        map.FileSources.Select(s => s.Name).Should().Equal("sample-art", "type");
+    }
+
+    [Fact]
     public void Map_reads_the_request_marker_and_the_session_refresh_action()
     {
         //Act

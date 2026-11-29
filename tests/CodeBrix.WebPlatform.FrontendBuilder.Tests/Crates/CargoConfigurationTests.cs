@@ -26,16 +26,17 @@ public class CargoConfigurationTests
     }
 
     [Fact]
-    public void Create_for_an_application_that_adds_crates_sets_only_the_shared_crates_patch()
+    public void Create_for_an_application_that_adds_crates_also_builds_offline_from_the_vendor_folder()
     {
         //Act
         var text = CargoConfiguration.Create(CrateMode.ApplicationAddsCrates, "platform/vendor");
 
         //Assert
         text.Should().StartWith(CargoConfiguration.Marker);
-        text.Should().NotContain("[source");
-        text.Should().NotContain("[net]");
-        text.Split('\n').Where(l => l.StartsWith('[')).Should().Equal("[patch.crates-io]");
+        text.Should().Contain("CrateMode.ApplicationAddsCrates");
+        text.Should().Contain("[source.codebrix-webplatform-crates]\ndirectory = \"platform/vendor\"\n");
+        text.Should().Contain("[net]\noffline = true\n");
+        text.Split('\n').Where(l => l.StartsWith('[')).Should().Equal("[source.crates-io]", "[source.codebrix-webplatform-crates]", "[net]", "[patch.crates-io]");
     }
 
     [Theory]

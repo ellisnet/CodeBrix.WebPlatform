@@ -21,6 +21,7 @@
     <Project Path="tests/CodeBrix.WebPlatform.FrontendBuilder.HostTools.Tests/CodeBrix.WebPlatform.FrontendBuilder.HostTools.Tests.csproj" />
     <Project Path="tests/CodeBrix.WebPlatform.FrontendBuilder.Tests/CodeBrix.WebPlatform.FrontendBuilder.Tests.csproj" />
     <Project Path="tests/CodeBrix.WebPlatform.LibraryChecker.Tests/CodeBrix.WebPlatform.LibraryChecker.Tests.csproj" />
+    <Project Path="tests/CodeBrix.WebPlatform.Tests.FileSourceAddIn/CodeBrix.WebPlatform.Tests.FileSourceAddIn.csproj" />
   </Folder>
   <Project Path="src/CodeBrix.WebPlatform.Backend/CodeBrix.WebPlatform.Backend.csproj" />
   <Project Path="src/CodeBrix.WebPlatform.BackendMapper/CodeBrix.WebPlatform.BackendMapper.csproj" />

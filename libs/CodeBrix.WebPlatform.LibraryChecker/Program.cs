@@ -17,7 +17,7 @@ public static class Program
         repository holds outside samples/; it is not published and is no part of any package.
 
         Usage:  LibraryChecker [<check>] [--write] [--root <repository root>]
-                LibraryChecker revendor | revendor-tools
+                LibraryChecker revendor | revendor-tools | patch-web-sys
                 LibraryChecker proof [--frontend <materialized frontend folder>]
 
         Checks:
@@ -27,12 +27,16 @@ public static class Program
                        Cargo.lock files; the shared crate needs only the platform's crates; no
                        libgit2 source anywhere (the libgit2-sys stand-in compiles no C code); git
                        hides no vendored or tool-source file
-          patches      each tool source is its crates.io archive plus the recorded patches
+          patches      each tool source is its crates.io archive plus the recorded patches, and
+                       the platform's web-sys is its archive with the released lines removed
           licenses     every crate's license is on the allowlist for its tier
           notices      the generated notices are up to date (--write regenerates them)
 
         Maintenance (not checks):
-          revendor       re-take the platform's crates from crates.io (needs the network)
+          revendor       re-take the platform's crates from crates.io (needs the network), then
+                         patch web-sys by rule
+          patch-web-sys  make the platform's web-sys again from its crates.io archive by the release
+                         rule, with its records (offline)
           revendor-tools re-take the build tools' crates from crates.io (needs the network)
           proof          build a materialized frontend (default: the sample's) in a container with
                          no Node.js and no network, with only the packaged tools (needs Docker)
@@ -101,6 +105,9 @@ public static class Program
             {
                 case "revendor":
                     await new VendorCommand(layout, Console.Out).VendorPlatformAsync(cancellation.Token).ConfigureAwait(false);
+                    return 0;
+                case "patch-web-sys":
+                    new VendorCommand(layout, Console.Out).PatchWebSys();
                     return 0;
                 case "revendor-tools":
                     await new VendorCommand(layout, Console.Out).VendorToolsAsync(cancellation.Token).ConfigureAwait(false);

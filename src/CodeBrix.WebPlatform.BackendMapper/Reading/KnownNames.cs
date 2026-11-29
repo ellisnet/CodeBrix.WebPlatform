@@ -56,5 +56,6 @@ internal static class KnownNames
     public const string WireHub = "CodeBrix.WebPlatform.Core.Mapping.WireHubAttribute";
     public const string WireRequestMarker = "CodeBrix.WebPlatform.Core.Mapping.WireRequestMarkerAttribute";
     public const string WireSessionRefresh = "CodeBrix.WebPlatform.Core.Mapping.WireSessionRefreshAttribute";
+    public const string WireFileSource = "CodeBrix.WebPlatform.Core.Mapping.WireFileSourceAttribute";
     public const string ApiProblem = "CodeBrix.WebPlatform.Core.Problems.ApiProblem";
 }

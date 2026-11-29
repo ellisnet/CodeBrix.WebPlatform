@@ -106,8 +106,33 @@ The platform's Rust crates - carried by CodeBrix.WebPlatform.FrontendBuilder
             src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendor.
   What:     every crate a platform frontend may use without adding crates of
             its own (dioxus, reqwest, serde, serde_json, web-sys, js-sys,
-            wasm-bindgen and the crates they depend on), each EXACTLY as
-            crates.io published it, unmodified, with its own license files.
+            wasm-bindgen, roxmltree, flate2 and the crates they depend on),
+            each EXACTLY as crates.io published it, unmodified, with its own
+            license files - with ONE exception, web-sys (next).
+  web-sys:  MODIFIED. In its binding files (src/features/gen_*.rs), lines
+            `#[cfg(web_sys_unstable_apis)]` were removed in front of the
+            declarations that only add to the crate; nothing else was
+            changed, and every file without such a removed line is byte for
+            byte as crates.io published it. web-sys is offered under "MIT OR
+            Apache-2.0"; the license ELECTED for it is Apache-2.0, and the
+            conditions of its section 4 are met as follows:
+              4(a) the license text (LICENSE-APACHE, with LICENSE-MIT) stays
+                   inside the crate wherever the crate travels, and the
+                   generated notices reproduce it;
+              4(b) every modified file carries a prominent notice of the
+                   change as its first lines: plain Rust `//` comments,
+                   written by the maintainer tool by rule, naming the change,
+                   the crates.io release it was made from, this project and
+                   where every change is recorded;
+              4(c) every copyright, patent, trademark and attribution notice
+                   of the crate is kept: only the attribute lines above were
+                   removed, which the repository's gate proves line by line;
+              4(d) the crates.io release ships no NOTICE file (the gate
+                   checks this every time it runs).
+            The generated notices say so too. The record of every removed
+            line, and of every such line kept with its reason, is in this
+            repository, src/CodeBrix.WebPlatform.FrontendBuilder/Rust/
+            vendoring/web-sys/RELEASE-RECORD.txt.
   Licenses: each crate keeps its own permissive license (Apache-2.0, MIT,
             BSD, Unicode and the like; many offer a choice, such as "MIT OR
             Apache-2.0"), within the licence allowlist the repository's

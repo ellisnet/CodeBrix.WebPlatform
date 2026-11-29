@@ -13,7 +13,8 @@ namespace CodeBrix.WebPlatform.BackendMapper.Rust;
 /// <summary>
 /// Writes the Rust client code for a mapped backend by applying the templates to the map: the
 /// contract classes and enums (<c>models.rs</c>), one function per REST endpoint (<c>api.rs</c>),
-/// one type per SignalR hub (<c>hubs.rs</c>) and the module file that declares them (<c>mod.rs</c>).
+/// one type per SignalR hub (<c>hubs.rs</c>), one module per declared file source
+/// (<c>file_sources.rs</c>) and the module file that declares them (<c>mod.rs</c>).
 /// </summary>
 public static class RustClientGenerator
 {
@@ -39,7 +40,8 @@ public static class RustClientGenerator
     /// <param name="map">The mapped backend.</param>
     /// <param name="options">How to write the code; null for the defaults.</param>
     /// <returns>The files, ordered by path. <c>api.rs</c> is left out when the backend has no
-    /// endpoints and <c>hubs.rs</c> when it has no hubs.</returns>
+    /// endpoints, <c>hubs.rs</c> when it has no hubs and <c>file_sources.rs</c> when it declares no
+    /// file source.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="map"/> is null.</exception>
     /// <exception cref="BackendMapException">A template has a syntax error or fails while it is applied.</exception>
     public static IReadOnlyList<GeneratedFile> Generate(BackendMap map, RustClientOptions options = null)
@@ -61,6 +63,11 @@ public static class RustClientGenerator
         if (view.HasHubs)
         {
             files.Add(new GeneratedFile("hubs.rs", Render("hubs", templates.Hubs, view)));
+        }
+
+        if (view.HasFileSources)
+        {
+            files.Add(new GeneratedFile("file_sources.rs", Render("file_sources", templates.FileSources, view)));
         }
 
         files.Sort((left, right) => string.CompareOrdinal(left.RelativePath, right.RelativePath));

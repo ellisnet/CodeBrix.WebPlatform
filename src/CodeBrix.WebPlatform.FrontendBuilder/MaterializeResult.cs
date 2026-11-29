@@ -62,7 +62,8 @@ public sealed class MaterializeResult
 
     /// <summary>
     /// True when the vendor folder of the platform's crates was written (it was missing or came
-    /// from another version of the package), or removed because the frontend no longer uses it
+    /// from another version of the package or another set of bundles), or when crates the
+    /// frontends add were put into it or taken out of it
     /// (<see cref="Crates.CrateMode.ApplicationAddsCrates"/>).
     /// </summary>
     public bool VendorChanged { get; }
@@ -121,6 +122,24 @@ public sealed class MaterializeResult
 
     /// <summary>A sentence fit to show the developer about <see cref="Stylesheet"/>.</summary>
     public string StylesheetMessage { get; }
+
+    /// <summary>
+    /// <see cref="CrateMode.ApplicationAddsCrates"/>: the crates ("name version") this
+    /// application's frontend adds from crates.io, which materializing put into the vendor folder
+    /// beside the platform's and the bundles' crates; empty in the default mode and when the
+    /// frontend adds none.
+    /// </summary>
+    public IReadOnlyList<string> AddedCrates { get; internal set; } = Array.Empty<string>();
+
+    /// <summary>
+    /// The vendored crates whose CONTENT changed under the same version in this run (the
+    /// platform's web-sys after a platform release that releases more of it, or a bundle's crate
+    /// that changed without a new version; and the platform's patched web-sys whenever the vendor
+    /// folder is written afresh, because the frontend may have compiled crates.io's copy before),
+    /// which this application's next build compiles again; empty when there were none or the
+    /// frontend had compiled none of them.
+    /// </summary>
+    public IReadOnlyList<string> RecompiledCrates { get; internal set; } = Array.Empty<string>();
 
     /// <summary>True when the stylesheet is missing and was not generated, so plain cargo
     /// commands in the frontend fail until a build has run.</summary>

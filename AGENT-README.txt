@@ -40,7 +40,11 @@ This file documents every package of the platform. They target .NET 10
             where each is served), which the frontend build and the backend
             share,
           - the registry of crate bundles: Rust crates that a NuGet package
-            brings to the frontend (see CRATE BUNDLES).
+            brings to the frontend (see CRATE BUNDLES),
+          - the file sources: the interface of a named set of files that the
+            backend serves to its frontend by file name, the one line that
+            declares (and so registers) a source, and their registry (see
+            FILE SOURCES).
 
     CodeBrix.WebPlatform.Backend
         The ASP.NET Core plumbing every platform backend needs, in one
@@ -51,7 +55,9 @@ This file documents every package of the platform. They target .NET 10
         wwwroot/, answers
         what the platform's rules say about API errors, demands the
         backend's request marker, checks the Origin of hub requests and sends
-        the security headers. Every piece can be switched off. On request it
+        the security headers, and serves the file sources the backend
+        declares (see FILE SOURCES). Every piece can be switched off. On
+        request it
         also compresses the backend's own answers (off by default; see
         COMPRESSION). Referenced by
         the backend (it brings Core). It is the one package with ASP.NET Core
@@ -85,8 +91,9 @@ This file documents every package of the platform. They target .NET 10
         the SignalR client, the browser helpers and the other code every
         frontend needs) inside its assembly, and the
         platform's crates - every crate a platform frontend may use without
-        adding its own, exactly as crates.io published them - as one archive
-        beside it, with their third-party notices. Like BackendMapper it is
+        adding its own, as crates.io published them (web-sys with its
+        additive declarations released; see THE PLATFORM'S CRATES) - as one
+        archive beside it, with their third-party notices. Like BackendMapper it is
         referenced by the build program only and is not part of the built
         application.
 
@@ -245,7 +252,8 @@ KEY NAMESPACES / USINGS
     using CodeBrix.WebPlatform.Core.Mapping;
         // WireRequiredAttribute, WireOptionalAttribute, WireTypeAttribute,
         // WireFileAttribute, WireIgnoreAttribute, WireHubAttribute,
-        // WireRequestMarkerAttribute, WireSessionRefreshAttribute
+        // WireRequestMarkerAttribute, WireSessionRefreshAttribute,
+        // WireFileSourceAttribute, FileSourceAccess
 
     using CodeBrix.WebPlatform.Core.Problems;
         // ApiProblem, ApiProblemCodes
@@ -256,6 +264,10 @@ KEY NAMESPACES / USINGS
 
     using CodeBrix.WebPlatform.Core.Crates;
         // CrateBundle, CrateBundles
+
+    using CodeBrix.WebPlatform.Core.FileSources;
+        // IFileSource, FileSourceFile, FileSourceRegistry,
+        // RegisteredFileSource
 
     using CodeBrix.WebPlatform.Backend;
         // AddPlatformBackend, UsePlatformBackend (extension methods),
@@ -277,7 +289,7 @@ KEY NAMESPACES / USINGS
         // BackendMap, RestController, RestEndpoint, EndpointParameter,
         // ParameterSource, RouteSegment, HubMap, HubMethod, HubMethodKind,
         // HubMessage, HubArgument, WireType, WireTypeKind, WireStruct,
-        // WireField, WireEnum, WireEnumMember
+        // WireField, WireEnum, WireEnumMember, FileSourceMap
 
     using CodeBrix.WebPlatform.BackendMapper.TypeMapping;
         // RustTypeMap, RustType
@@ -347,9 +359,11 @@ rest.
 
   WHO MAY CALL
     * Every action is covered by [Authorize] or [AllowAnonymous], on the
-      action or on its controller. Every hub class carries one of them. A
-      global authorization filter or fallback policy cannot be seen and does
-      not count.
+      action or on its controller. Every hub class carries one of them. Every
+      [assembly: WireFileSource] line states it (FileSourceAccess.Authorize
+      or FileSourceAccess.AllowAnonymous; see FILE SOURCES). A global
+      authorization filter or fallback policy cannot be seen and does not
+      count.
 
   ANSWERS
     * Every action declares its success answer (see DECLARING A REST ACTION).
@@ -824,6 +838,121 @@ its own to a platform frontend (see CRATE BUNDLES for the whole mechanism).
     }
 
 
+CORE API REFERENCE: FILE SOURCES
+================================
+
+CodeBrix.WebPlatform.Core.FileSources (the interface, a file, the registry)
+and CodeBrix.WebPlatform.Core.Mapping (the declaration). What a file source is,
+how it is declared, served and fetched: FILE SOURCES.
+
+    public interface IFileSource
+    {
+        IReadOnlyList<FileSourceFile> ListFiles();
+            // every file, in the order the source wants them listed; each
+            // name once
+        FileSourceFile FindFile(string name);
+            // the file of exactly that name (ordinal), or null. It has a
+            // DEFAULT body that looks through ListFiles(); a source with many
+            // files gives a quicker one
+        ValueTask<Stream> OpenReadAsync(string name,
+            CancellationToken cancellationToken);
+            // a READABLE, SEEKABLE stream at its start, of exactly the file's
+            // Length; null when there is no such file. The caller disposes it
+    }
+
+    public sealed class FileSourceFile
+    {
+        public const int MaximumNameLength = 1024;
+        public FileSourceFile(string name, string contentType, long length,
+            string etag, DateTimeOffset? lastModified = null);
+            // ArgumentException: a name DescribeNameProblem refuses, a
+            // content type that is not type/subtype on one line, an etag that
+            // is not a strong tag of visible ASCII (1 to 256 characters,
+            // quoted or not; W/"..." is refused);
+            // ArgumentOutOfRangeException: a negative length
+        public string Name { get; }          // "cards/ace-of-spades.svg"
+        public string ContentType { get; }   // "image/svg+xml" (trimmed)
+        public long Length { get; }
+        public string ETag { get; }          // with its double quotes: "v1"
+                                             // is held as "\"v1\""
+        public DateTimeOffset? LastModified { get; }
+        public static string DescribeNameProblem(string name);
+            // null when the name is fine: "/"-separated segments, none of
+            // them empty, "." or ".." or ending with ":"; no drive at the
+            // start ("C:..."); no backslash, no control character; at most
+            // MaximumNameLength characters. Any other character (spaces,
+            // Unicode) may be used. Names are compared exactly (A.png and
+            // a.png are two files)
+        public static string ETagFromContent(ReadOnlySpan<byte> content);
+            // a strong tag made from the bytes (the first 128 bits of their
+            // SHA-256, in hexadecimal, quoted): the same bytes, the same tag
+    }
+
+    public sealed class RegisteredFileSource
+    {
+        public RegisteredFileSource(string name, IFileSource source,
+            FileSourceAccess access, string policy = null);
+            // ArgumentException (a name that breaks a rule, an access that is
+            // not a FileSourceAccess value, a policy that is blank or given
+            // without Authorize), ArgumentNullException (source)
+        public string Name { get; }
+        public IFileSource Source { get; }
+        public FileSourceAccess Access { get; }
+        public string Policy { get; }              // null: the default policy
+        public bool RequiresSignIn { get; }        // Access is Authorize
+        public string Path { get; }                // "/api/file-sources/<name>"
+    }
+
+    public sealed class FileSourceRegistry
+    {
+        public FileSourceRegistry(IEnumerable<RegisteredFileSource> sources);
+            // ArgumentNullException; ArgumentException: a null entry, two
+            // sources of one name
+        public static FileSourceRegistry Empty { get; }
+        public static FileSourceRegistry FromAssembly(Assembly backendAssembly);
+            // reads the assembly's [assembly: WireFileSource] lines and MAKES
+            // ONE INSTANCE of each type named on them. ArgumentNullException;
+            // InvalidOperationException listing EVERY problem at once, each
+            // with what to do: a line that names no type, or a type that is
+            // not a class, is abstract or generic, does not implement
+            // IFileSource or has no public constructor without parameters; a
+            // constructor that throws (the first such exception is the
+            // InnerException); a name that breaks a rule or is used twice; an
+            // access that is not a FileSourceAccess value; a Policy without
+            // Authorize (or blank)
+        public IReadOnlyList<RegisteredFileSource> Sources { get; }
+                                                   // ordered by name
+        public RegisteredFileSource Find(string name);
+                                                   // exact; null when none
+    }
+
+    [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+    public sealed class WireFileSourceAttribute : Attribute  // ...Core.Mapping
+    {
+        public const string PathPrefix = "/api/file-sources";
+        public const int MaximumNameLength = 40;
+        public WireFileSourceAttribute(Type sourceType, FileSourceAccess access);
+        public Type SourceType { get; }
+        public FileSourceAccess Access { get; }
+        public string Name { get; set; }     // null: made from the type's name
+        public string Policy { get; set; }   // with Authorize only; null: the
+                                             // application's default policy
+        public string GetName();             // Name, or DefaultName(type name)
+        public static string DefaultName(string typeName);
+        public static string DescribeNameProblem(string name);  // null: fine
+        public static string DescribeTypeProblem(Type sourceType);
+            // null when the platform can make and use the type; it reads only
+            // the type's metadata, so BackendMapper and the backend apply the
+            // same rules
+    }
+
+    public enum FileSourceAccess   // ...Core.Mapping
+    {
+        AllowAnonymous = 1,        // anyone, like [AllowAnonymous]
+        Authorize = 2,             // a signed-in user, like [Authorize]
+    }
+
+
 DECLARING A REST ACTION
 =======================
 
@@ -905,7 +1034,8 @@ Example:
     }
 
 Only the controllers in the backend assembly itself are mapped. Contract
-classes may live in any assembly the backend references.
+classes may live in any assembly the backend references, and so may the file
+source types its [assembly: WireFileSource] lines name (FILE SOURCES).
 
 
 DECLARING A HUB
@@ -1018,7 +1148,8 @@ the same wherever the type is named).
     public static WebApplication UsePlatformBackend(this WebApplication app);
         // adds the platform's part of the pipeline and serves the frontend
         // applications the manifest in frontend-built/ (in the content root)
-        // names - read ONCE, here - and the developer's own files in wwwroot/
+        // names - read ONCE, here - the developer's own files in wwwroot/,
+        // and the file sources the backend declares (FILE SOURCES)
     public static WebApplication UsePlatformBackend(this WebApplication app,
         FrontendApplicationSet applications);
         // the same, but serves the applications given instead of reading the
@@ -1031,6 +1162,9 @@ the same wherever the type is named).
     {
         public const string Api  = "/api";        // every API address
         public const string Hubs = "/api/hubs";   // every hub's address
+        public const string FileSources = "/api/file-sources";
+                                                   // every file source's
+                                                   // address (FILE SOURCES)
         public const string OfflineFileName = "app-offline.html";
             // in wwwroot/: the backend is offline while it is there (see
             // THE OFFLINE FILE)
@@ -1039,15 +1173,17 @@ the same wherever the type is named).
 UsePlatformBackend adds, in this order and each only when its option is on:
 the compression of the backend's answers (CompressResponses; off by
 default), first, so that it covers the platform's own error bodies too; the
-security headers; the standard body for bodiless 4xx answers below /api;
-the offline check (always there, whatever the options say; see THE OFFLINE
+security headers; the standard body for a request the server refuses while
+it is read (always; see THE ERROR BODIES); the standard body for bodiless
+4xx answers below /api; the offline check (always there, whatever the options say; see THE OFFLINE
 FILE); the X-Requested-With check; the hub Origin check; the served files of
 frontend-built/ and wwwroot/ (the manifest, the .gitignore and the .br / .gz
 copies never by name; a file's copy in its place when ServePrecompressedFiles
 is on); then it maps the frontend
-applications' fallbacks (which serve an index.html's copy the same way) and
-the unknown-API answer. Those two are endpoints of the lowest priority, so a
-controller or a hub always wins over them.
+applications' fallbacks (which serve an index.html's copy the same way), the
+endpoints of the file sources it serves (FILE SOURCES) and the unknown-API
+answer. The fallbacks and the unknown-API answer are endpoints of the lowest
+priority, so a controller or a hub always wins over them.
 
 It THROWS at start-up (the message says what to do):
     InvalidOperationException   AddPlatformBackend was not called; the
@@ -1064,7 +1200,10 @@ It THROWS at start-up (the message says what to do):
                                 StaticFileContentTypes or CompressedFileTypes
                                 cannot be read; an AdditionalHubOrigins entry
                                 is not an origin (only while RequireHubOrigin
-                                is on)
+                                is on); an [assembly: WireFileSource] line
+                                cannot be used (every problem listed; see
+                                FILE SOURCES); an ExcludedFileSources entry
+                                names no declared source
     FrontendManifestException   frontend-built/ holds a manifest that cannot
                                 be used
     ArgumentNullException       app (or applications) is null
@@ -1113,6 +1252,13 @@ BACKEND API REFERENCE: THE OPTIONS
                                             // nothing else; FileAnswersAndJson:
                                             // JSON answers too; read
                                             // COMPRESSION (the risk) first
+        bool ServeFileSources;              // the file sources the backend
+                                            // declares, each below
+                                            // /api/file-sources/<name> (see
+                                            // FILE SOURCES)
+        ISet<string> ExcludedFileSources { get; }
+                                            // empty by default; names of
+                                            // declared sources NOT served
         bool AnswerUnknownApiRoutes;        // 404 not_found, standard body,
                                             // for every /api address nothing
                                             // else answers, every HTTP method
@@ -1668,6 +1814,8 @@ COMPRESSING THE BACKEND'S ANSWERS (CompressResponses, default None)
     be the file's own bytes); the served files (compressed when the
     frontend is built, served as they are); every address below /api/hubs
     and every hub endpoint (negotiate, long polling, WebSockets);
+    a file source's range, HEAD and error answers (its whole-file answers
+    and list follow the rules above; FILE SOURCES);
     text/event-stream; an answer that already has a Content-Encoding or a
     Content-Range (a range answer).
   - Brotli when the request prefers it, otherwise gzip (the same reading of
@@ -1771,6 +1919,237 @@ WHAT IS ANSWERED (ASP.NET Core's own range handling, proved by Backend.Tests):
     audio/wav), not application/octet-stream.
 
 
+FILE SOURCES
+============
+
+A FILE SOURCE is a named set of files - an add-in's artwork, a game's sounds,
+a folder of the developer's own data - that the backend serves to its
+frontend WITHOUT A CONTROLLER OF ITS OWN, and that the generated frontend code
+fetches BY FILE NAME. A source is any class that implements Core's
+IFileSource (CORE API REFERENCE: FILE SOURCES). The platform knows that
+interface only and nothing about any particular source, so the class may come
+from an add-in package, from someone else's package or from the backend
+itself.
+
+DECLARING ONE (the backend developer). ONE line on the backend assembly, and
+that line is the registration too. It says who may call the source, as THE
+PLATFORM RULES demand of every address:
+
+    // WireDeclarations.cs of the backend (no namespace):
+    [assembly: WireFileSource(typeof(CardArtFileSource), FileSourceAccess.AllowAnonymous)]
+    [assembly: WireFileSource(typeof(ReportFiles), FileSourceAccess.Authorize,
+        Name = "reports", Policy = "staff")]
+
+  - THE TYPE MAY LIVE IN ANY ASSEMBLY THE BACKEND REFERENCES (an add-in's
+    package): the line is on the backend assembly, the type is elsewhere.
+    BackendMapper reads that assembly's metadata from beside the backend
+    assembly, where the build puts every assembly the backend references (or
+    from BackendMapOptions.ReferencePaths); the backend makes the type at
+    start-up.
+  - WHO MAY CALL: FileSourceAccess.AllowAnonymous - anyone;
+    FileSourceAccess.Authorize - a signed-in user (the application's default
+    authorization policy), or one that satisfies the Policy named on the line.
+    A source that needs sign-in counts for THE PLATFORM RULES, SIGN-IN: the
+    backend then declares its request marker and its [WireSessionRefresh]
+    action, and the generated functions renew an expired session. Its
+    addresses are checked by the application's own app.UseAuthentication()
+    and app.UseAuthorization() (after UsePlatformBackend, as for every
+    action); without them ASP.NET Core refuses such a request with an error.
+  - THE NAME: Name, or the type's name made into one
+    (WireFileSourceAttribute.DefaultName: a trailing "FileSource", otherwise
+    "Source", is dropped, the words are joined with hyphens, all in lowercase
+    - CardArtFileSource is card-art, SVGIconsSource is svg-icons). The rules
+    (DescribeNameProblem): lowercase letters a-z, digits and hyphens, a letter
+    first, no hyphen last, at most 40 characters, unique in the backend; self,
+    super, crate, client, serde, std, core, alloc and codebrix-webplatform are
+    reserved (the generated Rust module could not have that name). The name is
+    the source's address and, in snake case, its generated module.
+  - The same type may be declared more than once under different names (open
+    to everyone under one name, for staff under another): each line makes an
+    instance of its own. Two lines that are exactly alike are ONE line to the
+    C# compiler.
+
+WHAT THE TYPE MUST OFFER (the add-in author, or the developer writing a
+source of the backend's own):
+  - A CLASS - not abstract, not generic - that implements IFileSource and has
+    a PUBLIC CONSTRUCTOR WITHOUT PARAMETERS. The backend makes ONE instance at
+    start-up and uses it for every request, from several requests at once:
+    every member must be safe to call from several threads. A source that
+    needs a setting (a folder) takes it in a class of its own whose
+    constructor without parameters passes it on:
+        public sealed class MyArt : FolderArt { public MyArt() : base("art") { } }
+  - THE CONTRACT. Each file's name, content type, Length and ETag are known
+    BEFORE it is opened (FileSourceFile checks them when it is made). The files
+    are fixed while the backend runs, or change a whole file at a time, with a
+    new ETag. OpenReadAsync gives a READABLE, SEEKABLE stream of exactly
+    Length bytes, at its start - a MemoryStream over the bytes, a FileStream
+    and an embedded resource's stream all are - because every file of every
+    source answers range requests from it (a part of a long music track, a
+    large file read piece by piece). A stream that cannot seek, or that has
+    another length, is a defect of the source: the request is answered 500
+    server_error and an error is logged naming the source and the file. A
+    stream that is not at its start is put there.
+  - A STRONG ETag per file that changes whenever its content does (a version
+    number, or FileSourceFile.ETagFromContent(bytes)): it is what lets a
+    browser keep the file, and the frontend tell a file that changed between
+    two of its parts.
+  - The package that carries the type references Core ONLY (no ASP.NET Core;
+    with an exact version pin on Core, as a package that brings a crate bundle
+    has) and offers nothing else for this: the backend developer writes the
+    one line.
+
+    public sealed class CardArtFileSource : IFileSource
+    {
+        private readonly Dictionary<string, (FileSourceFile File, byte[] Bytes)> _files = new();
+
+        public CardArtFileSource()
+        {
+            // read the embedded resources once; for each file:
+            //     _files[name] = (new FileSourceFile(name, "image/svg+xml", bytes.Length,
+            //         FileSourceFile.ETagFromContent(bytes)), bytes);
+        }
+
+        public IReadOnlyList<FileSourceFile> ListFiles()
+            => _files.Values.Select(f => f.File).ToList();
+
+        public FileSourceFile FindFile(string name)
+            => name != null && _files.TryGetValue(name, out var f) ? f.File : null;
+
+        public ValueTask<Stream> OpenReadAsync(string name, CancellationToken cancellationToken)
+            => new(name != null && _files.TryGetValue(name, out var f)
+                ? new MemoryStream(f.Bytes, writable: false) : null);
+    }
+
+WHAT THE BACKEND SERVES (the Backend package): ON BY DEFAULT ONCE A SOURCE IS
+DECLARED; a backend that declares none is not changed at all. The lines are
+read at start-up (UsePlatformBackend) from the same assembly as the request
+marker - PlatformBackendOptions.BackendAssembly, otherwise the application's
+own - every source is made once, and each one that is served answers GET and
+HEAD:
+
+    /api/file-sources/<name>              its list of files, as JSON:
+                                          [{"name": "...", "contentType":
+                                          "...", "length": 123, "etag":
+                                          "\"...\"", "lastModified": "..."}]
+                                          (lastModified left out when the
+                                          source does not know it)
+    /api/file-sources/<name>/<file name>  the file, with its content type,
+                                          ETag, Last-Modified (when known),
+                                          Content-Length and Accept-Ranges
+
+  - In the address each "/"-separated segment of the file's name is
+    URL-encoded on its own (the generated code does that):
+    /api/file-sources/card-art/cards/ace%20of%20spades.svg.
+  - CONDITIONAL REQUESTS: If-None-Match with the file's ETag, and
+    If-Modified-Since, answer 304; an If-Match or If-Unmodified-Since that
+    fails answers 412; If-Range with the ETag gives the part asked for, with
+    another tag the whole file.
+  - RANGES, for every file, as a [WireFile(CanSeek = true)] action answers
+    them (FILES WHOSE PARTS MAY BE REQUESTED): 206 with Content-Range; a range
+    at or past the end 416 with Content-Range bytes */<size> and the standard
+    body (validation_failed).
+  - Cache-Control: no-cache (the browser keeps the file and asks each time
+    whether it changed, so an unchanged file costs a 304), and private,
+    no-cache for a source that needs sign-in. It is not an option: serve the
+    files your own way for anything else (below).
+  - COMPRESSION, with the backend's CompressResponses = FileAnswers or
+    FileAnswersAndJson (off by default; COMPRESSION): a WHOLE-FILE answer -
+    a GET without a Range header - of a type that CompressedFileTypes takes
+    (or JSON: by default SVG, text, XML, JSON, application/octet-stream,
+    TTF / OTF fonts ...) is compressed as it is sent when the browser
+    accepts Brotli or gzip, and the list too. Such an answer carries a WEAK
+    ETag (W/"<the file's tag>": a different representation of the file),
+    no Accept-Ranges, and Vary: Accept-Encoding; If-None-Match with it (or
+    with the strong tag) still answers 304, and an If-Range with it never
+    matches, so a later part request gets the whole file rather than a part
+    of other bytes. NEVER compressed: a range request (206 / 416, the file's
+    own bytes, with its strong ETag), a HEAD request (its headers describe
+    the file as it is), types compressed already (Ogg, PNG, JPEG, WOFF2 ...),
+    and every error answer. The generated functions need nothing for this:
+    the browser decodes a compressed answer before bytes / stream see it,
+    and range / stream_from count the file's own bytes.
+  - THE ERRORS, each with the standard body: a file the source does not have,
+    or a file name that is not valid, 404 not_found, "There is no such file."
+    (ApiProblems.NoSuchFileTitle); a source that is not declared or not
+    served, and any method but GET and HEAD, what an unknown API address
+    answers (404 not_found, "There is no such API route."); not signed in 401
+    with an EMPTY body; a user the policy refuses 403 forbidden; a source that
+    throws while it lists or opens, or whose stream breaks the contract, 500
+    server_error ("The file could not be read. Try again later."), logged as
+    an error. While the offline file is there (THE OFFLINE FILE) every source
+    answers 503 offline, like the rest of the API.
+  - ONE start-up log line (LogCategory) names what is served: "Serving the
+    file sources card-art (open to everyone), reports (policy staff) below
+    /api/file-sources."; another names the sources declared but not served.
+  - The sources' addresses are endpoints of their own: no controller of the
+    backend may use an address below /api/file-sources while sources are
+    declared (BackendMapper reports such an action).
+
+SWITCHING IT OFF, AND SERVING THE FILES YOUR OWN WAY:
+
+    builder.Services.AddPlatformBackend(options =>
+    {
+        options.ServeFileSources = false;              // no source is served
+        options.ExcludedFileSources.Add("card-art");   // or: that one is not
+    });
+
+  The sources are still made, and offered as a service (registered by
+  AddPlatformBackend), so the backend's own code can serve them as it likes:
+
+    var art = app.Services.GetRequiredService<FileSourceRegistry>()  // or inject it
+        .Find("card-art").Source;
+    await using var stream = await art.OpenReadAsync(name, token);
+
+  The generated client still asks /api/file-sources/<name>/...: a backend that
+  serves a source its own way AT THOSE ADDRESSES (mapped after
+  UsePlatformBackend, with the same authorization) keeps the generated
+  functions working. To serve the files somewhere else altogether, leave the
+  line out and use the type directly in a [WireFile] action of your own (the
+  frontend then calls that action's generated functions). An
+  ExcludedFileSources entry that names no declared source (it is the exact
+  lowercase name) makes UsePlatformBackend throw.
+
+THE GENERATED CLIENT. BackendMapper writes src/generated/file_sources.rs
+(declared in mod.rs as file_sources; only when the backend declares a source):
+one module per source, named after it in snake case (card-art is card_art; a
+Rust keyword is written raw, type is r#type), with the functions of a
+[WireFile(CanSeek = true)] action, each taking the FILE'S NAME in the source:
+
+    use crate::generated::file_sources::{card_art, FileSourceEntry};
+    use codebrix_webplatform::api::client::{ByteRange, ByteStream, FilePart};
+
+    card_art::NAME                              // "card-art"
+    card_art::PATH                              // "/api/file-sources/card-art"
+    card_art::url(name: &str) -> String         // the address, for an image's
+                                                // src or browser::navigate
+    card_art::list().await -> ApiResult<Vec<FileSourceEntry>>
+    card_art::bytes(name: &str).await -> ApiResult<Vec<u8>>
+    card_art::stream(name: &str).await -> ApiResult<ByteStream>
+    card_art::range(name: &str, range: ByteRange).await -> ApiResult<FilePart>
+    card_art::stream_from(name: &str, offset: u64).await -> ApiResult<ByteStream>
+
+    pub struct FileSourceEntry {   // in file_sources (Clone, Debug, Default,
+        pub name: String,          //   PartialEq, Serialize, Deserialize)
+        pub content_type: String,
+        pub length: u64,
+        pub etag: String,          // with its double quotes
+        pub last_modified: Option<String>,   // an ISO 8601 instant
+    }
+
+    let svg = card_art::bytes("cards/ace-of-spades.svg").await?;
+    let mut music = sounds::stream_from("music/title.ogg", 65_536).await?;
+    while let Some(piece) = music.next().await { let bytes = piece?; /* .. */ }
+
+  They go through the shared client like the [WireFile] functions (THE SHARED
+  RUST CRATE): bytes and stream with the fetch cache mode "no-cache", range
+  and stream_from as ranged requests (FILES IN PIECES AND IN PARTS), the
+  session refresh and retry for a source that needs sign-in, and an error
+  answer as an ApiError (err.is_not_found() for a file the source does not
+  have). The generated code writes the client's types through its `client`
+  module and does not import the models, so a contract type named
+  FileSourceEntry, FilePart or ByteStream keeps its own meaning.
+
+
 BACKEND API REFERENCE: THE ERROR BODIES
 =======================================
 
@@ -1792,10 +2171,22 @@ the backend's own answers too:
     ApiProblems.ForStatus(status)
         // the body the platform gives a bodiless 4xx: 404 and 405 not_found
         // ("There is no such API route.", with the real status), 403
-        // forbidden, 409 conflict, 429 rate_limited, 415, 416 ("The
-        // requested range is not in the file.") and every other
-        // validation_failed
-    const string ValidationTitle, NoSuchApiRouteTitle, DefaultNotFoundTitle
+        // forbidden, 409 conflict, 429 rate_limited, 413 ("The request is
+        // too large."), 415, 416 ("The requested range is not in the
+        // file.") and every other validation_failed
+    const string ValidationTitle, NoSuchApiRouteTitle, DefaultNotFoundTitle,
+        NoSuchFileTitle,  // "There is no such file.": a file source's 404
+        RequestTooLargeTitle  // "The request is too large."
+
+A REQUEST THE SERVER REFUSES WHILE IT IS READ - a body over Kestrel's
+request-size limit (413; KestrelServerOptions.Limits.MaxRequestBodySize, or
+[RequestSizeLimit] on an action), a body that arrives too slowly (408), a
+malformed one (400) - is raised by the server as a BadHttpRequestException
+from the read. Below /api, UsePlatformBackend answers it with
+ApiProblems.ForStatus of its status (413 validation_failed, "The request is
+too large."), with the security headers, and notes it at debug level only
+(it is the client's fault, not an unhandled error); always on. Outside /api,
+and once an answer has started, the server answers as it does by itself.
 
     return new ApiProblemResult(problem);             // from a controller
                                                       // action: status =
@@ -1871,6 +2262,10 @@ The result:
         IReadOnlyList<HubMap>         Hubs          // ordered by name
         IReadOnlyList<WireStruct>     Structs       // contract classes
         IReadOnlyList<WireEnum>       Enums
+        IReadOnlyList<FileSourceMap>  FileSources   // ordered by name; the
+                                                    // [assembly: WireFileSource]
+                                                    // lines
+        bool RequiresSignIn   // any endpoint, hub or file source needs sign-in
 
     RestController   Name (without "Controller"), ClrName, Endpoints
     RestEndpoint     ActionName, HttpMethod ("GET"...), RouteTemplate
@@ -1893,6 +2288,10 @@ The result:
     WireStruct       Name (the generated name), ClrName, Fields
     WireField        ClrName, JsonName, Type
     WireEnum         Name, ClrName, AsText, Members (Name, Value)
+    FileSourceMap    Name ("card-art"), ClrName (the source type's full name),
+                     AssemblyName (the type's assembly: the backend's own or
+                     one it references), Path ("/api/file-sources/card-art"),
+                     RequiresSignIn, Policy
 
 A closed generic contract class gets a combined name: Page<Widget> becomes
 PageOfWidget. Two different .NET types that would get the same generated name
@@ -1998,6 +2397,9 @@ Generate returns, ordered by path:
                 (left out when the backend has no endpoints)
     hubs.rs     one descriptor and one type per hub (left out when there are
                 no hubs)
+    file_sources.rs
+                one module per file source the backend declares (left out
+                when it declares none; see FILE SOURCES)
 
 Every file starts with GeneratedMarker and ends with one newline; line endings
 are \n.
@@ -2134,7 +2536,9 @@ CHANGING WHAT IS WRITTEN: TEMPLATES
         public string Models { get; set; }   // models.rs
         public string Api    { get; set; }   // api.rs
         public string Hubs   { get; set; }   // hubs.rs
-        public static string BuiltIn(string name);   // "mod","models","api","hubs"
+        public string FileSources { get; set; }   // file_sources.rs
+        public static string BuiltIn(string name);
+            // "mod", "models", "api", "hubs", "file_sources"
     }
 
 Each property starts as the built-in template. The language is the one of
@@ -2146,7 +2550,8 @@ do not use it as a variable name.
 What a template sees (every Rust name, type and expression is already worked
 out; names are snake_case):
 
-    marker, assembly_name, shared_crate, signalr_module, has_api, has_hubs
+    marker, assembly_name, shared_crate, signalr_module, has_api, has_hubs,
+    has_file_sources
     has_request_marker, request_marker (text inside a Rust string literal),
     has_session_refresh, session_refresh_path, session_refresh_action,
     session_refresh_answer (Rust type, "" for none), setup_parameters,
@@ -2174,6 +2579,7 @@ out; names are snake_case):
                    arguments, result_type),
                    messages[] (name, wire_name, decoder, payload_type, decode,
                    has_args_struct, args_fields[] (name, type))
+    file_sources[] wire_name, module, clr_name, path, auth, sign_in_doc
 
 A template with a syntax error, or one that fails while applied (an unknown
 variable is an error), makes Generate throw BackendMapException naming the
@@ -2416,13 +2822,16 @@ STEP 2 - MaterializeAsync
       1. builds BackendProjectPath with `dotnet build -c Release` (when set);
       2. maps the backend assembly with BackendMapper (Types);
       3. checks the registered crate bundles against the platform's crates
-         (see CRATE BUNDLES); CrateMode.PlatformCratesOnly (the default):
-         writes the platform's crates and the bundles' into
-         VendorDirectory, ONE folder that every application uses -
-         unpacked only when an archive changed (a stamp file in the folder
-         records the platform's archive and every bundle it holds).
-         CrateMode.ApplicationAddsCrates: removes that folder if this library
-         wrote it;
+         (see CRATE BUNDLES) and writes the platform's crates and the
+         bundles' into VendorDirectory, ONE folder that every application
+         uses - in BOTH crate modes - unpacked only when an archive changed
+         (a stamp file in the folder records the platform's archive and every
+         bundle it holds). A crate whose content changed under the same
+         version is compiled again on the next build (cargo would keep the
+         old one; MaterializeResult.RecompiledCrates names it).
+         CrateMode.ApplicationAddsCrates: then puts the crates each frontend
+         adds from crates.io into the same folder, or refuses a conflict (see
+         THE PLATFORM'S CRATES);
     and FOR EACH frontend application, in its own folder:
       4. writes the generated client code into <frontend>/src/generated
          (RustClientGenerator.WriteTo, with ClientOptions) - the same code
@@ -2516,6 +2925,15 @@ STEP 2 - MaterializeAsync
                                                  // per registered bundle, in
                                                  // registration order (the
                                                  // same for every application)
+        IReadOnlyList<string> AddedCrates;       // "name version" this
+                                                 // application's frontend adds
+                                                 // from crates.io
+                                                 // (ApplicationAddsCrates);
+                                                 // empty otherwise
+        IReadOnlyList<string> RecompiledCrates;  // vendored crates whose
+                                                 // content changed under the
+                                                 // same version; compiled
+                                                 // again on the next build
     }
 
     public sealed class CrateBundleOutcome   // ...FrontendBuilder.Crates
@@ -2557,7 +2975,10 @@ STEP 2 - MaterializeAsync
     platform's crates are not beside the build program (the package was not
     restored, or the program was copied without its frontend-crates folder);
     a crate bundle cannot be read or breaks the strict rule (see CRATE
-    BUNDLES; nothing is written then); bringing a MARKED Cargo.lock in step
+    BUNDLES; nothing is written then); in CrateMode.ApplicationAddsCrates, a
+    frontend's crates conflict with the provided ones (the message explains
+    each conflict), cannot be resolved, cannot reach crates.io, or include a
+    git dependency; bringing a MARKED Cargo.lock in step
     fails (cargo is missing, or the frontend's Cargo.toml asks for a version
     the vendor folder does not hold) - the file is then left exactly as it
     was, and the message says what to do. A stale UNMARKED lock file is NOT
@@ -2590,7 +3011,10 @@ STEP 3 - BuildAsync / ServeAsync
     changed. ServeAsync starts dx with the same environment.
     It fails when dx fails or leaves no index.html.
     BEFORE dx is started, BuildAsync (every application) and ServeAsync (the
-    one it serves) check, in CrateMode.PlatformCratesOnly, that no
+    one it serves) - in CrateMode.ApplicationAddsCrates after bringing the
+    crates each frontend adds in step again (a crate added to a Cargo.toml
+    since the last materialize is fetched then; a conflict is refused as in
+    MaterializeAsync) - check, in both crate modes, that no
     frontend's Cargo.lock is stale (see STEP 2, item 7): a stale one is a
     FrontendBuildException with the stale entries and the exact
     `cargo update --offline -p ...` command, and dx is not started - so the
@@ -2853,9 +3277,12 @@ THE PLATFORM'S CRATES
     reqwest, serde, serde_json, web-sys, js-sys, wasm-bindgen,
     wasm-bindgen-futures, futures-core and what they need) with the Dioxus
     features the platform offers (minimal, web, router, document, mounted,
-    asset, wasm-split, and devtools for hot reload), at the platform's
-    versions, exactly as crates.io published them. An application chooses, with
-    PlatformFrontendOptions.CrateMode, where its frontend's crates come from:
+    asset, wasm-split, and devtools for hot reload), an XML reader,
+    roxmltree, and a DEFLATE / zlib / gzip reader and writer, flate2 (both
+    below), at the platform's versions, as crates.io published them -
+    web-sys with its additive declarations released (below). An
+    application chooses, with PlatformFrontendOptions.CrateMode, where its
+    frontend's crates come from:
 
     CrateMode.PlatformCratesOnly (THE DEFAULT)
         The crates - the platform's and those of the registered crate
@@ -2884,20 +3311,109 @@ THE PLATFORM'S CRATES
         package"); that is the moment to switch mode.
 
     CrateMode.ApplicationAddsCrates
-        For an application that adds crates of its own - it MAY add any crate.
-        No vendor folder is written (one written before is removed) and the
-        cargo configuration sets nothing but the patch table above, so cargo
-        fetches from crates.io as usual. The application's Cargo.lock still pins the platform's crates
-        to the platform's versions, and cargo checks every download against
-        the checksum recorded there. Start from a lock file resolved in the
-        default mode (or the starting one MaterializeAsync writes) so the
-        platform's versions are the ones locked. Keeping such an application
-        offline (vendoring its own crates as well) is the application's
-        business: `cargo vendor` in the frontend and a cargo configuration of
-        its own in a folder above the frontend. Registered crate bundles are
-        checked as in the default mode but not unpacked: cargo fetches their
-        crates from crates.io like any other (see CRATE BUNDLES for what pins
-        their versions then).
+        For an application that adds crates of its own from crates.io - it
+        MAY add any crate. The platform's crates AND the registered crate
+        bundles' crates are still written into the vendor folder and used
+        exactly as in the default mode; the crates the frontend adds sit
+        BESIDE them. MaterializeAsync works out what each frontend adds
+        (cargo resolves the frontend against crates.io with every provided
+        crate fixed at the version provided), fetches exactly those crates
+        into the same vendor folder and writes the default mode's cargo
+        configuration: cargo then builds from that one folder, OFFLINE, and
+        can never take a provided crate from anywhere else. The result's
+        AddedCrates lists them. Nothing is fetched when the folder already
+        serves the frontend. The crates behind the frontend's own cargo
+        FEATURES count too (every feature is switched on while the crates
+        are worked out, as cargo's lock file and cargo vendor do), so
+        `cargo build --features x` finds them as well.
+        SIDE BY SIDE. An added crate that depends on a provided crate at a
+        version the provided one satisfies (a requirement such as serde =
+        "1") uses the provided copy; several bundles mix with added crates
+        the same way. No warning, no extra step.
+        A CONFLICT IS REFUSED. When the frontend's own Cargo.toml, or one of
+        its crates, or a crate further down, asks for a version of a provided
+        crate that the provided version does not satisfy - an exact
+        requirement on an older release (serde_json = "=x.y.z"), or a crate
+        that needs an older major release of a crate the platform provides
+        (syn) - cargo would take that
+        crate from crates.io in place of the provided one, or as a second
+        copy. MaterializeAsync (and BuildAsync / ServeAsync) refuse that
+        with a FrontendBuildException that names, for each conflict, the
+        crate the frontend names, the crates in between, the crate in
+        conflict, the version asked for, the version provided and by whom,
+        and what to do; nothing is fetched and the Cargo.lock is left as it
+        was:
+            - <crate> <version>, which the frontend names in its Cargo.toml,
+              asks for syn <requirement>, but the platform provides syn
+              <version>; cargo would fetch syn <version> from crates.io as a
+              second copy.
+        What to do: ask for a version the provided one satisfies ("1" rather
+        than "=x.y.z"); use a release of the crate that accepts the
+        provided version (often a newer one), or another crate; or use
+        releases of the platform and of the packages that bring crate
+        bundles that carry the version needed.
+        ONLY WHAT A FRONTEND BUILD COMPILES CAN CONFLICT. cargo resolves (and
+        vendors) the crates of EVERY platform, but a frontend build compiles
+        its crates for the browser (wasm32-unknown-unknown) and, on the
+        machine that builds, the build scripts and proc macros with what
+        they need. A second version of a provided crate that only other
+        platforms reach - windows-sys 0.60 under an added crate's
+        [target.'cfg(windows)'.dependencies], say - is no conflict: it is
+        put into the vendor folder (the offline build needs it to resolve),
+        a line on Output says so, and it is never compiled into the
+        frontend. One a build script or a proc macro needs on the build
+        machine is a conflict. So the answer can DIFFER BY BUILD MACHINE: a
+        crate whose proc macro needs a second windows-sys only on Windows is
+        refused when the build program runs on Windows and accepted on Linux
+        or macOS; it is worked out again on every machine that builds. A
+        condition the platform cannot judge (a --cfg name of the build's
+        own) counts as one that holds. Should a later change make such a
+        copy reachable, the next materialize, build or serve refuses it and
+        takes it out of the vendor folder.
+        GIT AND OTHER REGISTRIES ARE REFUSED (a change from the earlier form
+        of this mode, in which cargo fetched every crate itself): a
+        dependency on a git repository, or on a registry other than
+        crates.io (registry = "...", registry-index = "..."), in the
+        frontend's Cargo.toml, a path crate's, or a [patch] table, is refused
+        with a FrontendBuildException that names it, before anything is
+        fetched - every build runs offline from the one vendor folder, which
+        holds crates.io's crates only. What to do: use a release on
+        crates.io, or copy the crate's source into a path crate of the
+        application's own (its dependencies then come from crates.io as the
+        frontend's do).
+        AFTER CHANGING THE FRONTEND'S CRATES (a crate added to, or removed
+        from, its Cargo.toml):
+          * THE BUILD PROGRAM NEEDS NO EXTRA STEP. MaterializeAsync,
+            BuildAsync and ServeAsync work the added crates out again by
+            themselves before dx starts.
+          * WHILE ServeAsync RUNS, the platform watches the frontend's
+            Cargo.toml: a moment after it is saved with new content, the
+            crates are worked out again and fetched into the vendor folder
+            (a line on Output says so; a conflict is explained there and dx
+            serve goes on). dx itself does not rebuild because Cargo.toml
+            changed: its next rebuild - when a source file is saved, as when
+            the new crate's first use is written - builds with the crate. No
+            restart is needed. (A save of a .rs file that races the fetch
+            gets cargo's "no matching package" once; the next save builds.)
+          * PLAIN cargo AND EDITOR TOOLING (cargo check / test / run in the
+            frontend folder, rust-analyzer) build OFFLINE from the vendor
+            folder, so until the build program has run once (materialize,
+            build or serve) a crate added since then is reported as "no
+            matching package named ..." - in an editor, as an error on the
+            frontend's Cargo.toml. That is the one moment this mode shows
+            anything: run the build program (or keep a serve running), and
+            the error goes. Nothing else needs doing.
+        This mode needs crates.io when something new is to be fetched, and
+        cargo and rustc. The crates are worked out in a TEMPORARY COPY of the
+        frontend's manifests and Cargo.lock: the frontend's own Cargo.lock
+        and .cargo/config.toml are never written meanwhile (a dx serve
+        running at the same time is not disturbed, and a build program
+        stopped half-way leaves both as they were). While the crates are
+        worked out, a cargo configuration of the developer's in a folder
+        above the frontend is not read (only while working them out; builds
+        read it as usual).
+        The crates an application adds are its own to record in its notices
+        and to judge for their licences.
 
     Either way the frontend keeps a SMALL Cargo.toml of its own: the shared
     crate as a path dependency, dioxus with the features it uses, the
@@ -2913,6 +3429,11 @@ THE PLATFORM'S CRATES
 
     public static class PlatformCrates      // ...FrontendBuilder.Crates
     {
+        public static IReadOnlyList<string> ReleasedWebSysFeatures { get; }
+            // the web-sys cargo features whose files carry released
+            // declarations (below), sorted
+        public static string ReleasedWebSysFeaturesText { get; }
+            // the same list as its file: "#" comment lines, one name a line
         public const string FolderName = "frontend-crates";
         public const string ArchiveFileName = "platform-crates.zip";
         public const string NoticesFileName =
@@ -2931,6 +3452,68 @@ THE PLATFORM'S CRATES
         public const string LockFileMarker;       // the marker line (below)
         public const string LockFileMarkerPrefix; // how it is recognised
     public enum CrateMode { PlatformCratesOnly, ApplicationAddsCrates }
+
+WEB-SYS: THE RELEASED DECLARATIONS
+    crates.io's web-sys hides many declarations behind one global build
+    switch, --cfg=web_sys_unstable_apis (gamepad rumble, the screen wake
+    lock, WebGPU, WebCodecs, WebUSB, Web Serial, WebHID, Bluetooth, the async
+    clipboard, view transitions, the file system access and more). The
+    switch is all or nothing, and it also REPLACES some stable declarations
+    with other forms. The platform's web-sys RELEASES every such declaration
+    that only adds to the crate: it is there WITHOUT the switch, behind its
+    cargo feature like any other web-sys declaration. The few that would
+    replace a stable form stay hidden, so MouseEvent's client_x / screen_x /
+    offset_x / page_x (i32), Element's and HtmlElement's scroll_top /
+    scroll_left, Performance's mark and measure (and their unstable
+    overloads), Geolocation's get_current_position / watch_position and the
+    2D canvases' get_image_data / put_image_data keep their stable forms.
+      * USE ONE by naming its cargo feature in the crate's Cargo.toml, as for
+        any web-sys feature:
+            web-sys = { version = "...", features = ["Gamepad",
+                "GamepadHapticActuator", "GamepadEffectParameters",
+                "GamepadHapticEffectType"] }
+            let _ = pad.vibration_actuator()
+                .play_effect_with_params(GamepadHapticEffectType::DualRumble, &params);
+      * NEVER SET --cfg=web_sys_unstable_apis (RUSTFLAGS, a cargo
+        configuration): it is not needed for the released declarations and
+        it would switch the stable forms above to their replacements.
+      * Do not declare bindings of your own for something web-sys has; and a
+        released declaration is still one that upstream may change when the
+        platform takes a later web-sys.
+      * Which features carry released declarations:
+        PlatformCrates.ReleasedWebSysFeatures (the documentation's "This API
+        is unstable" notes are upstream's, and stay).
+      * This is the platform's copy: in CrateMode.ApplicationAddsCrates it is
+        the one used as well (a crate asking for another web-sys conflicts).
+      * THE CHANGE NOTICES: every binding file of web-sys that the platform
+        changed begins with a notice of the change (plain `//` comments:
+        modified from the crates.io release, what was changed, by which
+        project, where it is recorded), as the Apache License 2.0 - the
+        licence used for web-sys - asks of modified files; the licence text
+        stays inside the crate. A package that carries the platform's web-sys
+        carries it byte for byte, notices included; never strip them.
+
+AN XML READER: roxmltree
+    Every frontend may use roxmltree, a crate that READS XML into a read-only
+    tree (elements, attributes, text, namespaces, positions); it does not
+    write XML. Name it in the frontend's Cargo.toml at the platform's version
+    (roxmltree = "..."); it needs nothing beyond the platform's crates.
+
+DEFLATE, ZLIB AND GZIP: flate2
+    Every frontend may use flate2, a crate that COMPRESSES AND DECOMPRESSES
+    DEFLATE data in its three framings - raw DEFLATE, zlib and gzip - through
+    readers and writers (flate2::read::GzDecoder, flate2::read::ZlibDecoder,
+    flate2::write::GzEncoder and the like): for example compressed layer data
+    in a map file, a .gz file fetched from the backend, or data compressed
+    before an upload. It is the PURE-RUST form (flate2's default backend,
+    miniz_oxide), with no C library, and it compiles for the browser. Name it
+    in the frontend's Cargo.toml at the platform's version (flate2 = "...")
+    with its default features; the C-library backends (the zlib, zlib-ng and
+    cloudflare_zlib features) and the zlib-rs backend are not carried. A
+    package that needs DEFLATE (the WebGpu package's PNG decoder, for one)
+    uses this same copy. The browser already decodes a whole answer that the
+    backend compressed for transport (see COMPRESSION); flate2 is for data
+    that is compressed in itself.
 
 THE FRONTEND'S Cargo.lock
     The frontend's Cargo.lock is the application's file and is committed.
@@ -2963,12 +3546,11 @@ THE FRONTEND'S Cargo.lock
         Output) with the exact command, and BuildAsync / ServeAsync refuse to
         start dx with the same message. Run the command in that frontend
         folder, then commit the file.
-      * CrateMode.ApplicationAddsCrates: NOTHING happens, marker or not. cargo
-        takes crates from crates.io, which keeps every published version, so
-        a locked version never disappears and the lock file is never stale in
-        this sense; moving to newer versions is the developer's own
-        `cargo update`. (The marker is harmless there and is acted on again
-        if the application goes back to the default mode.)
+      * CrateMode.ApplicationAddsCrates: the same as above, once the crates
+        the frontend adds are in the vendor folder (both modes build offline
+        from it); working out the added crates never writes the file (it is
+        done in a temporary copy). The first offline build after a crate was
+        added completes the file, as cargo does.
       * A lock file whose versions all exist is never touched, marker or not.
     WHAT THE DEVELOPER CANNOT DO: move the marker line. cargo keeps a comment
     on the third line, on an ordinary build and when it rewrites the file,
@@ -3411,12 +3993,11 @@ MaterializeAsync brings exactly that entry in step; without it, it names the
 `cargo update --offline -p <crate>` command to run (see THE FRONTEND'S
 Cargo.lock).
 
-IN CrateMode.ApplicationAddsCrates the same check runs, but nothing is
-unpacked: cargo fetches the bundles' crates from crates.io like any other.
-NOTHING then pins a bundle's crate to the bundle's version: that is the
-APPLICATION'S job, with an exact requirement in its Cargo.toml
-(`some-crate = "=x.y.z"`, the version the bundle carries) or its committed
-Cargo.lock.
+IN CrateMode.ApplicationAddsCrates the bundles' crates are unpacked and used
+exactly as in the default mode, beside the crates the application adds from
+crates.io; a crate the application adds that asks for another version of a
+bundle's crate is refused as a conflict, naming the bundle (see THE
+PLATFORM'S CRATES).
 
 WRITING A PACKAGE THAT BRINGS A BUNDLE (the package author):
 
@@ -3425,12 +4006,19 @@ WRITING A PACKAGE THAT BRINGS A BUNDLE (the package author):
     platform release:
         <PackageReference Include="CodeBrix.WebPlatform.Core.ApacheLicenseForever"
                           Version="[x.y.z.w]" />
-  * It carries ONE zip archive of crates exactly as crates.io published them,
-    what `cargo vendor` writes: one folder per crate at the top of the
-    archive, each with its Cargo.toml and .cargo-checksum.json, and nothing
-    else at the top. Name the folders name-version (what
-    `cargo vendor --versioned-dirs` writes), as the platform's own are, so
-    that no folder name can meet another crate's.
+  * It carries ONE zip archive of crates in the form `cargo vendor` writes:
+    one folder per crate at the top of the archive, each with its Cargo.toml
+    and .cargo-checksum.json, and nothing else at the top. Name the folders
+    name-version (what `cargo vendor --versioned-dirs` writes), as the
+    platform's own are, so that no folder name can meet another crate's. A
+    crate the platform carries is carried as the PLATFORM'S copy, byte for
+    byte (the platform's web-sys is patched - THE PLATFORM'S CRATES - so a
+    copy of crates.io's web-sys of the same version breaks the strict rule);
+    the others as crates.io published them.
+  * Its crates use a released web-sys declaration by naming the web-sys
+    feature, never with a switch or bindings of their own. A maintainer tool
+    that references FrontendBuilder can list which of its crates' features
+    carry released declarations: PlatformCrates.ReleasedWebSysFeatures.
   * It offers ONE public call that registers the bundle:
 
         public static class GraphicsCrates
@@ -4776,7 +5364,41 @@ COMMON PITFALLS TO AVOID
     source codebrix-webplatform-crates), or cargo refusing to go online: the
     frontend uses a crate that is not among the platform's while the build
     program uses CrateMode.PlatformCratesOnly. Set CrateMode =
-    CrateMode.ApplicationAddsCrates and materialize again.
+    CrateMode.ApplicationAddsCrates and materialize again. In
+    CrateMode.ApplicationAddsCrates it means the crate was added to the
+    Cargo.toml after the build program last ran (plain cargo, rust-analyzer):
+    run it again - materialize, build or serve; a running serve fetches it by
+    itself when Cargo.toml is saved, and its next rebuild uses it.
+
+  * "The frontend '...' asks, through its own crates, for versions of crates
+    that the platform or a registered crate bundle provides in other
+    versions ...": a conflict in CrateMode.ApplicationAddsCrates. Each line
+    names the crate the frontend names, the crates in between, the crate in
+    conflict and both versions. Ask for a version the provided one satisfies,
+    take a release of the named crate that accepts it, or use releases of the
+    platform and its packages that carry the version needed. A provided crate
+    is never replaced or duplicated from crates.io. Only a second version a
+    frontend build compiles conflicts (for the browser, or a build script's
+    or proc macro's on the build machine); one only other platforms need is
+    vendored and accepted, so the answer can differ between a Windows and a
+    Linux build machine.
+
+  * "The frontend '...' names crates that come from neither crates.io nor a
+    path crate of its own": a git dependency or a dependency on another
+    registry, in CrateMode.ApplicationAddsCrates. Use a release on
+    crates.io, or copy the crate's source into a path crate of the
+    application's own.
+
+  * Setting --cfg=web_sys_unstable_apis (in RUSTFLAGS or a cargo
+    configuration) to reach a newer browser interface. The platform's web-sys
+    already has every declaration that only adds (see THE PLATFORM'S CRATES,
+    WEB-SYS: THE RELEASED DECLARATIONS): switch on its cargo feature instead.
+    The switch would replace stable forms the platform and its packages rely
+    on (MouseEvent's coordinates become f64, for one).
+
+  * Declaring wasm-bindgen bindings of your own for an interface web-sys
+    has. Name the web-sys feature; PlatformCrates.ReleasedWebSysFeatures
+    lists the features with released declarations.
 
   * Keeping settings of your own in the frontend's .cargo/config.toml.
     MaterializeAsync owns that file and refuses one it did not write; put
@@ -4907,11 +5529,6 @@ COMMON PITFALLS TO AVOID
     rewrites its header above one placed first; only the third line is
     kept. Remove the line to manage the file yourself; never move it.
 
-  * Expecting a registered bundle's crate version to be pinned in
-    CrateMode.ApplicationAddsCrates. Nothing pins it there: write the exact
-    version in the frontend's Cargo.toml (`name = "=x.y.z"`) or keep it in
-    the committed Cargo.lock.
-
   * Expecting `dx serve` (ServeAsync) to serve compressed files. It never
     does: only BuildAsync into a backend project folder writes the .br / .gz
     copies (by default for a Release build only), and
@@ -4955,6 +5572,41 @@ COMMON PITFALLS TO AVOID
     Use releases of those packages built against the same platform release,
     or leave one out.
 
+  * "The file sources the backend X declares ([assembly: WireFileSource])
+    cannot be used: ..." at start-up, or the same problems from BackendMapper:
+    the type named on a line is not a class that implements IFileSource with
+    a public constructor without parameters, its constructor throws, or the
+    name (given, or made from the type's name) breaks a rule or is used twice.
+    Each line of the message says what to do; give the source a Name of its
+    own when the one made from the type's name does not fit (FILE SOURCES).
+
+  * "[assembly: WireFileSource]: the type named on the line cannot be read"
+    from BackendMapper: the assembly of the source type is not beside the
+    backend assembly. Point AssemblyPath at the backend's build output (where
+    every assembly it references sits), or name the assembly in
+    BackendMapOptions.ReferencePaths.
+
+  * A file source answering 500 server_error with an error in the log that
+    says the stream "breaks the IFileSource contract": OpenReadAsync must give
+    a readable, SEEKABLE stream of exactly the listed Length (a MemoryStream
+    over the bytes, a FileStream). Fix the source, not the backend.
+
+  * Expecting a file source's file to be found by another spelling of its
+    name. Names are compared exactly (A.png is not a.png), and the address
+    carries each segment URL-encoded: use the generated url(name) / bytes(name)
+    rather than building the address by hand.
+
+  * A controller action routed below /api/file-sources while the backend
+    declares file sources: BackendMapper reports it. Those addresses are the
+    platform's; give the action another route.
+
+  * Switching ServeFileSources off and expecting the generated file-source
+    functions to keep working: they call /api/file-sources/<name>/..., which
+    then answers 404 unless the backend serves those addresses itself (FILE
+    SOURCES, SWITCHING IT OFF).
+
+  * Writing two exactly alike [assembly: WireFileSource] lines: the C#
+    compiler keeps one. Two sources from one type need two names.
 
 WHAT THIS PACKAGE DOES NOT DO
 =============================
@@ -5003,6 +5655,10 @@ Core
     frontend applications, their names
                         https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Core.Tests/Applications
     crate bundles       https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Core.Tests/Crates
+    file sources (the file, the declaration, the registry)
+                        https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Core.Tests/FileSources
+    an add-in's file source (its type in an assembly of its own, Core only)
+                        https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Tests.FileSourceAddIn
 
 Backend
     a backend that makes the two calls (controllers, a hub, sign-in)
@@ -5012,6 +5668,8 @@ Backend
     the checks, headers, error bodies and the pipeline order
                         https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Backend.Tests/Plumbing
     the manifest        https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Backend.Tests/Applications
+    serving the file sources (the lines, ranges, who may call, switched off)
+                        https://github.com/ellisnet/CodeBrix.WebPlatform/blob/main/tests/CodeBrix.WebPlatform.Backend.Tests/Serving/FileSourcesTests.cs
     ApiProblems         https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Backend.Tests/Problems
 
 BackendMapper
@@ -5100,6 +5758,17 @@ QUICK REFERENCE CARD
                                       + <name>_range(.., ByteRange) ->
                                       FilePart + <name>_stream_from(.., u64)
     [WireIgnore]                      leave out of the generated code
+    [assembly: WireFileSource(typeof(MyArt), FileSourceAccess.AllowAnonymous)]
+                                      a file source (a type in any assembly
+                                      the backend references): served below
+                                      /api/file-sources/<name> (list, files,
+                                      ETags, ranges; with CompressResponses
+                                      on, whole files of compressible types
+                                      and the list are compressed as
+                                      [WireFile] answers are, ranges never);
+                                      Name = "..", Policy = ".." on the line
+    o.ServeFileSources = false / o.ExcludedFileSources.Add("my-art")
+                                      not served; FileSourceRegistry service
     [WireHub("/api/hubs/x")]          a hub's path; map it with
                                       WireHubAttribute.GetPath(typeof(XHub))
     ApiProblem / ApiProblemCodes      every error body; 401 "not signed in"
@@ -5125,7 +5794,10 @@ QUICK REFERENCE CARD
                                          // (assets/generated/tailwind.css)
     result.Stylesheet / .StylesheetMessage   // Generated, AlreadyPresent, ...
     options.GenerateMissingStylesheet = false;
-    options.CrateMode = CrateMode.ApplicationAddsCrates;   // own crates
+    options.CrateMode = CrateMode.ApplicationAddsCrates;   // own crates from
+                                         // crates.io BESIDE the platform's and
+                                         // the bundles'; a conflict is refused
+                                         // with an explanation
     await frontend.BuildAsync(FrontendConfiguration.Release,
         "backend/MyApp.Api");            // every application, into the
                                          // project's frontend-built/, + the
@@ -5182,6 +5854,9 @@ QUICK REFERENCE CARD
                                     // range) and <file>_stream_from(.., offset)
     generated::hubs::<Hub>::use_hub() / connect() / on_<message>() /
         use_<message>() / <method>(..).await / <stream>(..).next().await
+    generated::file_sources::<source>::bytes(name) / stream(name) /
+        range(name, range) / stream_from(name, offset) / url(name) / list()
+                                    // a declared file source, by file name
     signalr::use_subscription(|| hub.on_x(..))   handlers may write signals
     tests: signalr::testing::{FakeHub, settle, advance, block_on}
     ApiError::message() and HubError::message() are always fit to show;
@@ -5190,6 +5865,10 @@ QUICK REFERENCE CARD
         Failed(err)): only Refused ends the session
     a ranged request answered with the whole file: err.is_range_not_supported()
     a range past the end of the file (416): err.is_range_not_satisfiable()
+    web-sys: released declarations (rumble, wake lock, ...) by their cargo
+             feature, never --cfg=web_sys_unstable_apis
+    roxmltree: XML reading (no writing), in the platform's crates
+    flate2: DEFLATE / zlib / gzip, both ways, pure Rust, in the platform's crates
     timeline::{clock_provider, audio_provider}() -> Option<Rc<dyn ..>>
                                     // the shared timeline; None unless an
                                     // audio package registered itself

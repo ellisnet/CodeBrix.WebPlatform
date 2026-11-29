@@ -20,13 +20,17 @@ namespace CodeBrix.WebPlatform.Backend.Internal;
 /// already has a <c>Content-Encoding</c> or a <c>Content-Range</c>. Brotli when the request
 /// prefers it, otherwise gzip, both at their fastest setting, over HTTPS too. Never an answer
 /// of an action marked <c>[WireFile(CanSeek = true)]</c> (its parts must be the file's own
-/// bytes), a range answer or not. The coding is
-/// chosen by <see cref="ContentCodings"/>, as for the precompressed files.
+/// bytes), a range answer or not. A file source's answers follow <see cref="FileSourceCompression"/>:
+/// a whole-file 200 to a GET without a <c>Range</c> header, of a type taken for a
+/// <c>[WireFile]</c> answer, is compressed (its endpoint gave it a weak ETag and no
+/// <c>Accept-Ranges</c>); a range answer, a HEAD answer and every other status are not. The
+/// coding is chosen by <see cref="ContentCodings"/>, as for the precompressed files.
 /// </summary>
 internal sealed class PlatformResponseCompressionProvider : IResponseCompressionProvider
 {
     private readonly ResponseCompression _mode;
     private readonly MediaTypePatterns _fileTypes;
+    private readonly FileSourceCompression _fileSources;
     private readonly ResponseCompressionProvider _framework;
     private readonly ICompressionProvider _brotli;
     private readonly ICompressionProvider _gzip;
@@ -35,6 +39,7 @@ internal sealed class PlatformResponseCompressionProvider : IResponseCompression
     {
         _mode = mode;
         _fileTypes = fileTypes ?? throw new ArgumentNullException(nameof(fileTypes));
+        _fileSources = new FileSourceCompression(mode, fileTypes);
         _brotli = new BrotliCompressionProvider(Options.Create(new BrotliCompressionProviderOptions { Level = CompressionLevel.Fastest }));
         _gzip = new GzipCompressionProvider(Options.Create(new GzipCompressionProviderOptions { Level = CompressionLevel.Fastest }));
         var options = new ResponseCompressionOptions { EnableForHttps = true, MimeTypes = new[] { "*/*" } };
@@ -60,8 +65,20 @@ internal sealed class PlatformResponseCompressionProvider : IResponseCompression
         var endpoint = context.GetEndpoint();
         if (context.Items.ContainsKey(FrontendServing.FrontendFileItem)
             || context.Request.Path.StartsWithSegments(PlatformBackendPaths.Hubs, StringComparison.OrdinalIgnoreCase)
-            || endpoint?.Metadata.GetMetadata<HubMetadata>() != null
-            || !IsCompressedAnswer(context.Response.ContentType, endpoint?.Metadata.GetMetadata<WireFileAttribute>(), _mode, _fileTypes))
+            || endpoint?.Metadata.GetMetadata<HubMetadata>() != null)
+        {
+            return false;
+        }
+
+        if (endpoint?.Metadata.GetMetadata<FileSourceEndpoint>() != null)
+        {
+            //The same rule the endpoint applied when it chose the ETag and left out Accept-Ranges.
+            return context.Response.StatusCode == StatusCodes.Status200OK
+                && _fileSources.WillCompress(context.Request, context.Response.ContentType)
+                && _framework.ShouldCompressResponse(context);
+        }
+
+        if (!IsCompressedAnswer(context.Response.ContentType, endpoint?.Metadata.GetMetadata<WireFileAttribute>(), _mode, _fileTypes))
         {
             return false;
         }

@@ -5,7 +5,7 @@ namespace CodeBrix.WebPlatform.BackendMapper.Model;
 
 /// <summary>
 /// Everything a frontend needs to know to talk to a backend: its REST controllers, its SignalR
-/// hubs, and the contract classes and enums they use. This is what the templates are applied to.
+/// hubs, its file sources, and the contract classes and enums they use. This is what the templates are applied to.
 /// </summary>
 public sealed class BackendMap
 {
@@ -32,14 +32,21 @@ public sealed class BackendMap
     /// <summary>The controller <see cref="SessionRefresh"/> belongs to; null when there is none.</summary>
     public RestController SessionRefreshController { get; internal set; }
 
-    /// <summary>True when any endpoint or hub of the backend needs a signed-in user.</summary>
-    public bool RequiresSignIn => ControllerList.Exists(c => c.Endpoints.Any(e => e.RequiresSignIn)) || HubList.Exists(h => h.RequiresSignIn);
+    /// <summary>True when any endpoint, hub or file source of the backend needs a signed-in user.</summary>
+    public bool RequiresSignIn => ControllerList.Exists(c => c.Endpoints.Any(e => e.RequiresSignIn)) || HubList.Exists(h => h.RequiresSignIn)
+        || FileSourceList.Exists(f => f.RequiresSignIn);
 
     /// <summary>The REST controllers, ordered by name.</summary>
     public IReadOnlyList<RestController> Controllers => ControllerList;
 
     /// <summary>The SignalR hubs, ordered by name.</summary>
     public IReadOnlyList<HubMap> Hubs => HubList;
+
+    /// <summary>
+    /// The file sources the backend declares (<c>[assembly: WireFileSource]</c>), ordered by name;
+    /// empty when it declares none.
+    /// </summary>
+    public IReadOnlyList<FileSourceMap> FileSources => FileSourceList;
 
     /// <summary>The contract classes, ordered by name.</summary>
     public IReadOnlyList<WireStruct> Structs => StructList;
@@ -50,6 +57,8 @@ public sealed class BackendMap
     internal List<RestController> ControllerList { get; } = new();
 
     internal List<HubMap> HubList { get; } = new();
+
+    internal List<FileSourceMap> FileSourceList { get; } = new();
 
     internal List<WireStruct> StructList { get; } = new();
 

@@ -1,8 +1,8 @@
 {{ marker }} from {{ assembly_name }}. Do not edit: this file is rewritten on every build.
 //
-// The client code for the backend's REST endpoints and SignalR hubs, and what the backend declares
-// about itself (its request marker and where an expired session is renewed). Not every
-// application calls every endpoint, so unused items here are expected and are not reported.
+// The client code for the backend's REST endpoints, SignalR hubs and file sources, and what the
+// backend declares about itself (its request marker and where an expired session is renewed). Not
+// every application calls every endpoint, so unused items here are expected and are not reported.
 #![allow(dead_code, unused_imports)]
 
 pub mod models;
@@ -11,6 +11,9 @@ pub mod api;
 {{~ end ~}}
 {{~ if has_hubs ~}}
 pub mod hubs;
+{{~ end ~}}
+{{~ if has_file_sources ~}}
+pub mod file_sources;
 {{~ end ~}}
 
 use std::rc::Rc;

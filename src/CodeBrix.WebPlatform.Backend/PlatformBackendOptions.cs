@@ -84,7 +84,7 @@ public sealed class PlatformBackendOptions
     public IDictionary<string, string> StaticFileContentTypes { get; } = CreateStaticFileContentTypes();
 
     /// <summary>
-    /// The content types a <c>[WireFile]</c> answer is compressed for when
+    /// The content types a <c>[WireFile]</c> answer (and a file source's whole-file answer) is compressed for when
     /// <see cref="CompressResponses"/> is not <see cref="ResponseCompression.None"/>. An entry is
     /// a type (<c>application/wasm</c>), every subtype of a type (<c>text/*</c>), or every type
     /// with a structured-syntax suffix (<c>*/*+xml</c>, or <c>image/*+xml</c>); any casing.
@@ -110,10 +110,35 @@ public sealed class PlatformBackendOptions
     /// <see cref="ResponseCompression.FileAnswers"/> compresses the answers of <c>[WireFile]</c>
     /// actions whose type is in <see cref="CompressedFileTypes"/> (and their JSON answers), and
     /// nothing else (the matched endpoint decides, per request);
-    /// <see cref="ResponseCompression.FileAnswersAndJson"/> JSON answers too. Hub traffic, the
+    /// <see cref="ResponseCompression.FileAnswersAndJson"/> JSON answers too. Either of the two
+    /// also compresses a file source's whole-file answers of those types (a GET without a
+    /// <c>Range</c> header; the answer then carries a weak ETag and no <c>Accept-Ranges</c>) and
+    /// its list; a range answer is always the file's own bytes. Hub traffic, the
     /// served files and <c>text/event-stream</c> answers are never compressed this way.
     /// </summary>
     public ResponseCompression CompressResponses { get; set; } = ResponseCompression.None;
+
+    /// <summary>
+    /// Serve the file sources the backend declares (<c>[assembly: WireFileSource(...)]</c>, read
+    /// from the same assembly as the request marker: <see cref="BackendAssembly"/>, otherwise the
+    /// application's own), each below <c>/api/file-sources/&lt;name&gt;</c>
+    /// (<see cref="PlatformBackendPaths.FileSources"/>): its list of files, and each file with its
+    /// content type, its ETag (a conditional request is answered 304 or 412), its last change
+    /// when known, and the parts a range request asks for; who may call it as its line declares.
+    /// Off: no source is served, its addresses answer what any unknown API address answers, and
+    /// the sources are still made and offered as the <c>FileSourceRegistry</c> service, for a
+    /// backend that serves them its own way. A backend that declares no source is not affected
+    /// either way. Default true.
+    /// </summary>
+    public bool ServeFileSources { get; set; } = true;
+
+    /// <summary>
+    /// The names of declared file sources that are NOT served while
+    /// <see cref="ServeFileSources"/> is on (exact, lowercase names, as the sources' addresses
+    /// have them). Each entry must name a declared source; the pipeline call throws otherwise.
+    /// Empty by default.
+    /// </summary>
+    public ISet<string> ExcludedFileSources { get; } = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>
     /// Answer every address below <c>/api</c> that no controller or hub answers with 404 and the

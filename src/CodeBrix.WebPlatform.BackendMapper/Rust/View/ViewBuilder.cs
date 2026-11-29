@@ -35,6 +35,7 @@ internal sealed class ViewBuilder
             SignalrModule = _options.SignalRModulePath,
             HasApi = map.Controllers.Any(c => c.Endpoints.Count > 0),
             HasHubs = map.Hubs.Count > 0,
+            HasFileSources = map.FileSources.Count > 0,
         };
 
         var modelImports = new SortedSet<string>(StringComparer.Ordinal);
@@ -65,6 +66,11 @@ internal sealed class ViewBuilder
         }
 
         view.HubImports.AddRange(hubImports);
+        foreach (var source in map.FileSources)
+        {
+            view.FileSources.Add(BuildFileSource(source));
+        }
+
         BuildSetup(map, view);
         return view;
     }
@@ -424,6 +430,19 @@ internal sealed class ViewBuilder
         => parameter.Type.IsOptional
             ? $".push_opt(\"{WireNames.RustString(parameter.WireName)}\", {value})"
             : $".push(\"{WireNames.RustString(parameter.WireName)}\", {value})";
+
+    // ---- File sources ------------------------------------------------------------------------
+
+    private static FileSourceView BuildFileSource(FileSourceMap source)
+        => new()
+        {
+            WireName = WireNames.RustString(source.Name),
+            Module = WireNames.RustIdentifier(source.Name.Replace('-', '_')),
+            ClrName = source.ClrName,
+            Path = WireNames.RustString(source.Path),
+            Auth = source.RequiresSignIn ? "Auth::Session" : "Auth::Public",
+            SignInDoc = source.RequiresSignIn ? "needs sign-in" : "open to everyone",
+        };
 
     // ---- Hubs --------------------------------------------------------------------------------
 

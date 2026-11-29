@@ -15,9 +15,13 @@ namespace CodeBrix.WebPlatform.BackendMapper;
 /// </summary>
 public static class BackendMapper
 {
-    /// <summary>Maps the REST controllers and SignalR hubs of a backend assembly.</summary>
+    /// <summary>
+    /// Maps the REST controllers, SignalR hubs and declared file sources
+    /// (<c>[assembly: WireFileSource]</c>, whose types may live in assemblies the backend
+    /// references) of a backend assembly.
+    /// </summary>
     /// <param name="options">The assembly to read, and the type mapping.</param>
-    /// <returns>The controllers, hubs, contract classes and enums.</returns>
+    /// <returns>The controllers, hubs, file sources, contract classes and enums.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
     /// <exception cref="BackendMapException">The assembly cannot be read, or the backend's
     /// contract is not fully declared. <see cref="BackendMapException.Problems"/> lists every
@@ -84,6 +88,13 @@ public static class BackendMapper
         foreach (var group in map.HubList.GroupBy(h => h.Path, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
         {
             context.Problem(group.First().Name, $"the path '{group.Key}' is declared by more than one hub: {string.Join(", ", group.Select(h => h.Name))}.");
+        }
+
+        var fileSources = new FileSourceReader(context);
+        map.FileSourceList.AddRange(fileSources.Read(assembly));
+        if (map.FileSourceList.Count > 0)
+        {
+            fileSources.ReportRoutesBelowThePrefix(map.ControllerList);
         }
 
         ReadSignInDeclarations(assembly, context, map);

@@ -170,7 +170,7 @@ public class ApiProblemsTests
     [InlineData(415, "validation_failed", "The request body must be JSON.")]
     [InlineData(400, "validation_failed", "The request could not be processed.")]
     [InlineData(403, "forbidden", "You are not allowed to do that.")]
-    [InlineData(413, "validation_failed", "The request could not be processed.")]
+    [InlineData(413, "validation_failed", "The request is too large.")]
     [InlineData(416, "validation_failed", "The requested range is not in the file.")]
     public void ForStatus_gives_each_status_its_code_and_title(int status, string code, string title)
     {

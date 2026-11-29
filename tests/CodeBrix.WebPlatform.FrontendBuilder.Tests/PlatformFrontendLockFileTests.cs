@@ -118,28 +118,6 @@ public class PlatformFrontendLockFileTests
     }
 
     [Fact]
-    public async Task MaterializeAsync_does_nothing_about_the_lock_file_when_the_application_adds_crates()
-    {
-        //Arrange
-        using var folder = new TempFolder();
-        var options = Frontends.CreateOptions(folder);
-        options.CrateMode = CrateMode.ApplicationAddsCrates;
-        var text = Lock(true, ("web-sys", "0.3.1"));
-        var lockFile = folder.Write("frontend/Cargo.lock", text);
-        var frontend = Create(folder, options);
-
-        //Act
-        var result = await frontend.MaterializeAsync(TestContext.Current.CancellationToken);
-
-        //Assert
-        result.LockFileMarked.Should().BeTrue();
-        result.LockFileRepairs.Should().BeEmpty();
-        result.StaleLockFileEntries.Should().BeEmpty();
-        result.LockFileWarning.Should().BeEmpty();
-        File.ReadAllText(lockFile).Should().Be(text);
-    }
-
-    [Fact]
     public async Task MaterializeAsync_leaves_a_marked_lock_file_as_it_was_when_bringing_it_in_step_fails()
     {
         //Arrange

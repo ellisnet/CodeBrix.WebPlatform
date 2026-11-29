@@ -9,9 +9,9 @@ namespace CodeBrix.WebPlatform.FrontendBuilder.Crates;
 /// <summary>
 /// The cargo configuration <see cref="PlatformFrontend.MaterializeAsync"/> writes into the
 /// frontend (<c>.cargo/config.toml</c>): for <see cref="CrateMode.PlatformCratesOnly"/> it
-/// replaces crates.io with the materialized vendor folder and switches cargo to offline mode;
-/// for <see cref="CrateMode.ApplicationAddsCrates"/> it changes nothing about where crates come
-/// from. In both modes it patches the shared crate's two package names
+/// replaces crates.io with the materialized vendor folder and switches cargo to offline mode -
+/// in BOTH crate modes (for <see cref="CrateMode.ApplicationAddsCrates"/> the folder also holds
+/// the crates the frontend adds; see <see cref="AddedCrates"/>). In both modes it patches the shared crate's two package names
 /// (<see cref="SharedRustCrate.CrateName"/>, <see cref="SharedRustCrate.TypesCrateName"/>) to the
 /// frontend's own copies, so that a path crate of the application's own can name them by version
 /// and gets the very crates the frontend compiles in. The file is build output.
@@ -48,25 +48,23 @@ internal static class CargoConfiguration
         text.Append(Marker).Append('\n');
         text.Append("# Build output: never edit it and do not commit it; it is rewritten from the build program's\n");
         text.Append("# options (PlatformFrontendOptions.CrateMode) every time.\n");
+        text.Append("#\n");
         if (mode == CrateMode.ApplicationAddsCrates)
         {
-            text.Append("#\n");
-            text.Append("# CrateMode.ApplicationAddsCrates: cargo takes crates from crates.io as usual. Cargo.lock pins\n");
-            text.Append("# the platform's crates to the platform's versions and cargo checks every download against the\n");
-            text.Append("# checksum recorded there.\n");
-            if (patchSharedCrate)
-            {
-                AppendSharedCratePatch(text);
-            }
-
-            return text.ToString();
+            text.Append("# CrateMode.ApplicationAddsCrates: every crate comes from the vendored folder - the platform's\n");
+            text.Append("# crates, those of the crate bundles the build program registered, and the crates the frontend\n");
+            text.Append("# adds, which materializing took from crates.io and put beside them - and cargo never uses the\n");
+            text.Append("# network, so it can never take a crate the platform provides from anywhere else. After changing\n");
+            text.Append("# the frontend's crates, materialize again (BuildAsync and ServeAsync do that by themselves).\n");
+        }
+        else
+        {
+            text.Append("# CrateMode.PlatformCratesOnly: every crate comes from the vendored folder (the platform's crates\n");
+            text.Append("# and those of the crate bundles the build program registered) and cargo never uses the network.\n");
+            text.Append("# A crate that is not in that folder is an error; to add crates of the application's own, switch\n");
+            text.Append("# the build program to CrateMode.ApplicationAddsCrates.\n");
         }
 
-        text.Append("#\n");
-        text.Append("# CrateMode.PlatformCratesOnly: every crate comes from the vendored folder (the platform's crates\n");
-        text.Append("# and those of the crate bundles the build program registered) and cargo never uses the network.\n");
-        text.Append("# A crate that is not in that folder is an error; to add crates of the application's own, switch\n");
-        text.Append("# the build program to CrateMode.ApplicationAddsCrates.\n");
         text.Append("[source.crates-io]\n");
         text.Append("replace-with = \"").Append(SourceName).Append("\"\n");
         text.Append('\n');

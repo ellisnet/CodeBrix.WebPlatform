@@ -75,4 +75,16 @@ public class PlatformBackendOptionsTests
         PlatformBackendPaths.OfflineFileName.Should().Be("app-offline.html");
         BuiltFrontend.FolderName.Should().Be("frontend-built");
     }
+
+    [Fact]
+    public void the_file_sources_are_served_by_default_and_none_is_excluded()
+    {
+        //Act
+        var options = new PlatformBackendOptions();
+
+        //Assert
+        options.ServeFileSources.Should().BeTrue();
+        options.ExcludedFileSources.Should().BeEmpty();
+        PlatformBackendPaths.FileSources.Should().Be("/api/file-sources");
+    }
 }

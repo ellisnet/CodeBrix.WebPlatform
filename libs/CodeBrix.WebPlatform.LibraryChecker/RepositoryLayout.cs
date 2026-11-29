@@ -52,6 +52,15 @@ public sealed class RepositoryLayout
     /// <summary>The upgrade notes of the platform's crates chosen by name.</summary>
     public string PlatformVendoring => Path.Combine(PlatformRust, "vendoring");
 
+    /// <summary>
+    /// The records of the platform's ONE patched crate, web-sys: its pristine crates.io archive
+    /// and checksum, the generated release record and released-features list, and the notes.
+    /// </summary>
+    public string WebSysRecords => Path.Combine(PlatformVendoring, "web-sys");
+
+    /// <summary>The web-sys records, relative to the repository root, with forward slashes.</summary>
+    public string WebSysRecordsRelative => Relative(WebSysRecords);
+
     /// <summary>The folder of the platform crates' notices: the hand-written header and the generated file.</summary>
     public string PlatformNoticesFolder => Path.Combine(PlatformRust, "notices");
 

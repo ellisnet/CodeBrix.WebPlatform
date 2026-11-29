@@ -93,7 +93,8 @@ public class NoManifestTests
         await using var host = await BackendHost.StartAsync();
 
         //Act
-        var messages = host.Logs.Messages(LogLevel.Information).ToArray();
+        //(The sample backend's file sources have a start-up line of their own.)
+        var messages = host.Logs.Messages(LogLevel.Information).Where(m => !m.Contains("file sources")).ToArray();
 
         //Assert
         messages.Should().ContainSingle().Which.Should().Contain("No frontend manifest was found");

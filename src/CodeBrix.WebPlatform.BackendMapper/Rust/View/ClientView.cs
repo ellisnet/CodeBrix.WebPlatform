@@ -17,6 +17,8 @@ internal sealed class ClientView
 
     public bool HasHubs { get; set; }
 
+    public bool HasFileSources { get; set; }
+
     /// <summary>The request marker as the text inside a Rust string literal; empty when the backend declares none.</summary>
     public string RequestMarker { get; set; } = string.Empty;
 
@@ -57,4 +59,6 @@ internal sealed class ClientView
     public List<ControllerView> Controllers { get; } = new();
 
     public List<HubView> Hubs { get; } = new();
+
+    public List<FileSourceView> FileSources { get; } = new();
 }

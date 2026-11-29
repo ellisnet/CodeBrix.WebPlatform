@@ -42,7 +42,16 @@ public and signed-in controllers, a hub, a stand-in sign-in scheme, routes
 outside /api (to prove that a controller wins over a frontend fallback), and
 the backend's own pipeline lines after UsePlatformBackend. It is the shortest
 example of a backend that makes the two Backend calls, and AGENT-README.txt
-links to it.
+links to it. It also declares file sources ([assembly: WireFileSource]): the
+stand-in add-in's below, and a faulty one of its own.
+
+    tests/CodeBrix.WebPlatform.Tests.FileSourceAddIn/
+
+A stand-in for an add-in that brings a file source: a class library that
+references Core only (no ASP.NET Core) with one IFileSource of a few files in
+memory. Both sample backends name its type on their [assembly: WireFileSource]
+lines, which proves that a source type may live in an assembly of its own.
+Test data only; never packed.
 
 
 THE SHARED RUST CRATE'S OWN TESTS
@@ -96,11 +105,13 @@ THE PLATFORM'S CRATES
     src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/
     src/CodeBrix.WebPlatform.FrontendBuilder/Rust/notices/
 
-Inside the FrontendBuilder project, but only the archive built from vendor/
-and the generated notices are packed: the crate set that decides the
-platform's crates, the vendored crates themselves, their upgrade notes, and
-the notices header. See MAINTAINER-README.txt (BUILDING, VENDORED SNAPSHOTS,
-NOTICES).
+Inside the FrontendBuilder project, but only the archive built from vendor/,
+the generated notices and the list of web-sys's released features (in the
+assembly) are packed: the crate set that decides the platform's crates, the
+vendored crates themselves, their upgrade notes (vendoring/web-sys also holds
+web-sys's pristine archive, its patch notes and the generated release
+record), and the notices header. See MAINTAINER-README.txt (BUILDING,
+VENDORED SNAPSHOTS, PATCHES, NOTICES).
 
 
 THE WORKSITE SAMPLE APPLICATION

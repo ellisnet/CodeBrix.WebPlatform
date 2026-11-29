@@ -23,8 +23,11 @@ public sealed class RustTemplates
     /// <summary>The template of <c>hubs.rs</c>: one type per SignalR hub.</summary>
     public string Hubs { get; set; } = BuiltIn("hubs");
 
+    /// <summary>The template of <c>file_sources.rs</c>: one module of client functions per declared file source.</summary>
+    public string FileSources { get; set; } = BuiltIn("file_sources");
+
     /// <summary>Reads a built-in template's text, for example as the starting point of a changed one.</summary>
-    /// <param name="name">The template: <c>mod</c>, <c>models</c>, <c>api</c> or <c>hubs</c>.</param>
+    /// <param name="name">The template: <c>mod</c>, <c>models</c>, <c>api</c>, <c>hubs</c> or <c>file_sources</c>.</param>
     /// <returns>The template text.</returns>
     /// <exception cref="ArgumentException">There is no built-in template with that name.</exception>
     public static string BuiltIn(string name)
@@ -33,7 +36,7 @@ public sealed class RustTemplates
         using var stream = assembly.GetManifestResourceStream($"CodeBrix.WebPlatform.BackendMapper.Templates.{name}.sbn");
         if (stream == null)
         {
-            throw new ArgumentException($"There is no built-in template named '{name}'. The names are mod, models, api and hubs.", nameof(name));
+            throw new ArgumentException($"There is no built-in template named '{name}'. The names are mod, models, api, hubs and file_sources.", nameof(name));
         }
 
         using var reader = new StreamReader(stream);

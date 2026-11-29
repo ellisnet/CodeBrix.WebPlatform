@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A stand-in for an ADD-IN that brings a file source: a plain class library that references Core
+    only (no ASP.NET Core), whose source type the fixture backends name on their
+    [assembly: WireFileSource(...)] lines. It proves that the type may live in an assembly of its
+    own, which the mapper reads only because it sits beside the backend, and which the backend
+    makes at start-up. Test data only; never packed.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\CodeBrix.WebPlatform.Core\CodeBrix.WebPlatform.Core.csproj" />
+  </ItemGroup>
+
+</Project>

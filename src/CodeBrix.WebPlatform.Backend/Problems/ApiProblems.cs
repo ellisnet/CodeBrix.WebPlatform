@@ -18,8 +18,14 @@ public static class ApiProblems
     /// <summary>The title of the answer to an API address that does not exist.</summary>
     public const string NoSuchApiRouteTitle = "There is no such API route.";
 
+    /// <summary>The title of the 413 answer to a request body over the server's size limit.</summary>
+    public const string RequestTooLargeTitle = "The request is too large.";
+
     /// <summary>The title of <see cref="Offline"/>.</summary>
     public const string OfflineTitle = "The site is offline for now. Try again later.";
+
+    /// <summary>The title of the 404 answer for a file a file source does not have.</summary>
+    public const string NoSuchFileTitle = "There is no such file.";
 
     /// <summary>The title of <see cref="NotFound(string)"/> when no title is given.</summary>
     public const string DefaultNotFoundTitle = "That item could not be found. It may have been deleted.";
@@ -148,9 +154,10 @@ public static class ApiProblems
     /// <summary>
     /// The body for a 4xx status that the framework produced without one, with that status: 404
     /// and 405 are <c>not_found</c> ("There is no such API route."), 409 <c>conflict</c>, 429
-    /// <c>rate_limited</c>, 415, 416 (a range past the end of a file whose parts may be
-    /// requested) and every other status <c>validation_failed</c>. This is what
-    /// the platform's status-code handling writes below <c>/api</c>.
+    /// <c>rate_limited</c>, 413 ("The request is too large."), 415, 416 (a range past the end of
+    /// a file whose parts may be requested) and every other status <c>validation_failed</c>. This
+    /// is what the platform's status-code handling writes below <c>/api</c>, and what it answers a
+    /// request the server refuses while it is read (a body over the request-size limit).
     /// </summary>
     /// <param name="status">The status code.</param>
     /// <returns>The problem.</returns>
@@ -169,6 +176,12 @@ public static class ApiProblems
         StatusCodes.Status415UnsupportedMediaType => new ApiProblem
         {
             Title = "The request body must be JSON.",
+            Status = status,
+            Code = ApiProblemCodes.ValidationFailed,
+        },
+        StatusCodes.Status413PayloadTooLarge => new ApiProblem
+        {
+            Title = RequestTooLargeTitle,
             Status = status,
             Code = ApiProblemCodes.ValidationFailed,
         },

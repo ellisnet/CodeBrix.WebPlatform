@@ -127,7 +127,8 @@ public static class NoticesCheck
                     + "platform's crates (the shared crate's dependencies and the Dioxus features the platform offers;\n"
                     + "an application compiles in those it uses). Their source is in the archive platform-crates.zip\n"
                     + "of the CodeBrix.WebPlatform.FrontendBuilder package, and in the repository at\n"
-                    + $"{layout.Relative(layout.PlatformVendor)}, unmodified.",
+                    + $"{layout.Relative(layout.PlatformVendor)}, unmodified - except web-sys, which is modified as the header\n"
+                    + "above says (each modified file carries a notice of the change).",
                 Report = audits.Application,
                 LockFile = lockFile,
             },

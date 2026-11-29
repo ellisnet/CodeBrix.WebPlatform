@@ -205,11 +205,14 @@ public class PlatformFrontendApplicationsTests
     }
 
     [Fact]
-    public async Task MaterializeAsync_checks_the_bundles_and_unpacks_nothing_when_the_application_adds_crates()
+    public async Task MaterializeAsync_checks_the_bundles_and_unpacks_them_when_the_application_adds_crates()
     {
+        Assert.SkipUnless(VendoredCrates.CargoIsInstalled, "cargo is not installed on this machine.");
+
         //Arrange
         using var folder = new TempFolder();
         var options = Frontends.CreateOptions(folder);
+        folder.Write("frontend/src/lib.rs", "pub fn nothing() {}\n");
         options.CrateMode = CrateMode.ApplicationAddsCrates;
         var good = Create(options, folder, Bundles.Create("graphics", "My.Graphics", "1.0", Wgpu));
         var bad = Create(options, folder, Bundles.Create("graphics", "My.Graphics", "1.0", new Bundles.Crate("fake-sys", "0.3.2")));
@@ -220,7 +223,8 @@ public class PlatformFrontendApplicationsTests
 
         //Assert
         result.CrateBundles.Single().AddedCrates.Should().Equal("wgpu 30.0.2");
-        Directory.Exists(options.VendorDirectory).Should().BeFalse();
+        Directory.Exists(Path.Combine(options.VendorDirectory, "wgpu-30.0.2")).Should().BeTrue("the bundles' crates are unpacked in this mode too");
+        result.AddedCrates.Should().BeEmpty("the frontend adds no crate of its own");
         await act.Should().ThrowAsync<FrontendBuildException>();
     }
 

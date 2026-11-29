@@ -1,9 +1,12 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CodeBrix.RustTools;
 using CodeBrix.RustTools.Vendoring;
+using CodeBrix.WebPlatform.LibraryChecker.Checks;
+using CodeBrix.WebPlatform.LibraryChecker.WebSys;
 
 namespace CodeBrix.WebPlatform.LibraryChecker.Maintenance;
 
@@ -38,8 +41,72 @@ public sealed class VendorCommand
     /// </summary>
     /// <param name="cancellationToken">Stops cargo.</param>
     /// <exception cref="MaintenanceException">cargo failed.</exception>
-    public Task VendorPlatformAsync(CancellationToken cancellationToken = default)
-        => VendorAsync("the platform's crates", _layout.PlatformCrateSet, _layout.PlatformVendor, null, cancellationToken);
+    public async Task VendorPlatformAsync(CancellationToken cancellationToken = default)
+    {
+        await VendorAsync("the platform's crates", _layout.PlatformCrateSet, _layout.PlatformVendor, null, cancellationToken).ConfigureAwait(false);
+        PatchWebSys();
+    }
+
+    /// <summary>
+    /// Makes the platform's web-sys again BY RULE from the crates.io archive in
+    /// <c>Rust/vendoring/web-sys</c> (see <see cref="WebSysPatch"/>): replaces
+    /// <c>Rust/vendor/web-sys-&lt;version&gt;</c> with the patched crate and writes the release
+    /// record and the released-features list beside the archive. Offline. <c>revendor</c> runs it
+    /// after <c>cargo vendor</c>, which writes the crate as crates.io published it.
+    /// </summary>
+    /// <exception cref="MaintenanceException">The archive is missing or does not match its
+    /// checksum, or the crate set names another web-sys version than the archive's.</exception>
+    public void PatchWebSys()
+    {
+        var (archive, problem) = WebSysPatchCheck.FindArchive(_layout);
+        if (archive == null)
+        {
+            throw new MaintenanceException(problem);
+        }
+
+        var version = Path.GetFileNameWithoutExtension(archive).Substring(WebSysPatch.CrateName.Length + 1);
+        var vendored = Path.Combine(_layout.PlatformVendor, $"{WebSysPatch.CrateName}-{version}");
+        var others = Directory.EnumerateDirectories(_layout.PlatformVendor, WebSysPatch.CrateName + "-*")
+            .Where(d => !string.Equals(d, vendored, StringComparison.Ordinal))
+            .ToList();
+        if (!Directory.Exists(vendored) || others.Count > 0)
+        {
+            throw new MaintenanceException(
+                $"The platform's crates hold {string.Join(", ", others.Append(vendored).Where(Directory.Exists).Select(Path.GetFileName).DefaultIfEmpty("no web-sys"))}, but the archive in {_layout.WebSysRecordsRelative} is {WebSysPatch.CrateName} {version}. "
+                + "The platform's web-sys moves only when the repository owner decides so (Rust/vendoring/web-sys/UPGRADE-README.txt); then the new archive replaces the old one there first.");
+        }
+
+        _output.WriteLine($"Patching {WebSysPatch.CrateName} {version} from {Path.GetFileName(archive)} by rule (offline) ...");
+        var scratch = Path.Combine(Path.GetTempPath(), "webplatform-librarychecker-websys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var (jsSys, wasmBindgen) = WebSysPatchCheck.BindingCrates(_layout);
+            var result = WebSysPatch.Build(archive, jsSys, wasmBindgen, scratch);
+            Directory.Delete(vendored, recursive: true);
+            foreach (var file in Directory.EnumerateFiles(result.Folder, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.Combine(vendored, Path.GetRelativePath(result.Folder, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Copy(file, target);
+            }
+
+            File.WriteAllText(Path.Combine(_layout.WebSysRecords, WebSysPatch.RecordFileName), result.RecordText);
+            File.WriteAllText(Path.Combine(_layout.WebSysRecords, WebSysPatch.FeaturesFileName), result.FeaturesText);
+            _output.WriteLine($"  {result.Decisions.Count} lines #[cfg(web_sys_unstable_apis)]: {result.ReleasedCount} removed (released), {result.Decisions.Count - result.ReleasedCount} kept.");
+            _output.WriteLine($"  Records: {_layout.WebSysRecordsRelative}/{WebSysPatch.RecordFileName} and {WebSysPatch.FeaturesFileName}. Run `LibraryChecker` and rebuild the solution.");
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException)
+        {
+            throw new MaintenanceException($"Patching {WebSysPatch.CrateName} failed: {exception.Message}", exception);
+        }
+        finally
+        {
+            if (Directory.Exists(scratch))
+            {
+                Directory.Delete(scratch, recursive: true);
+            }
+        }
+    }
 
     /// <summary>
     /// Re-vendors the build tools' crates into the tool sources' <c>vendor</c> folder: the Dioxus

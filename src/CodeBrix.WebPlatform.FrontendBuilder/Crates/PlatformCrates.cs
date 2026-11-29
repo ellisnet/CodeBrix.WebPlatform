@@ -12,7 +12,9 @@ namespace CodeBrix.WebPlatform.FrontendBuilder.Crates;
 
 /// <summary>
 /// The platform's crates: every crate a platform frontend may use without adding crates of its
-/// own, exactly as crates.io published them, and the third-party notices for them. The package
+/// own, as crates.io published them - except web-sys, whose additive declarations are released
+/// (see <see cref="ReleasedWebSysFeatures"/>) and whose modified files each carry a notice of the
+/// change - and the third-party notices for them. The package
 /// carries them as ONE archive, which it copies beside the build program as
 /// <c>&lt;build program folder&gt;/frontend-crates/platform-crates.zip</c>, with
 /// <c>THIRD-PARTY-NOTICES-PlatformCrates.txt</c> beside it.
@@ -57,6 +59,39 @@ public static class PlatformCrates
     public const string LockFileMarker = LockFileMarkerPrefix + " with the platform's crates. Remove this line to manage the file yourself.";
 
     private const string LockResourceName = "CodeBrix.WebPlatform.FrontendBuilder.PlatformCrates/Cargo.lock";
+
+    private const string ReleasedWebSysFeaturesResourceName = "CodeBrix.WebPlatform.FrontendBuilder.PlatformCrates/web-sys-released-features.txt";
+
+    /// <summary>
+    /// The cargo features of the platform's web-sys whose binding files carry RELEASED
+    /// declarations: declarations that crates.io's web-sys hides unless the build sets
+    /// <c>--cfg=web_sys_unstable_apis</c>, and that the platform's copy has without it (every such
+    /// declaration that only ADDS to web-sys; the ones that would replace a stable form stay
+    /// hidden). The platform never sets that switch, and neither does an application. A crate
+    /// uses a released declaration by switching on the feature like any other web-sys feature;
+    /// a package that brings a crate bundle can report which of these features its crates name.
+    /// Sorted, one name each.
+    /// </summary>
+    public static IReadOnlyList<string> ReleasedWebSysFeatures
+        => ReleasedWebSysFeaturesText.Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0 && !l.StartsWith('#'))
+            .ToList();
+
+    /// <summary>
+    /// The text of the list behind <see cref="ReleasedWebSysFeatures"/>, as the repository
+    /// generates it: comment lines starting with <c>#</c>, then one feature name per line.
+    /// </summary>
+    public static string ReleasedWebSysFeaturesText
+    {
+        get
+        {
+            using var stream = typeof(PlatformCrates).GetTypeInfo().Assembly.GetManifestResourceStream(ReleasedWebSysFeaturesResourceName)
+                ?? throw new InvalidOperationException($"The resource '{ReleasedWebSysFeaturesResourceName}' is missing from the assembly.");
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            return reader.ReadToEnd();
+        }
+    }
 
     /// <summary>
     /// The folder that holds the archive and the notices below an application's base folder.
@@ -129,8 +164,21 @@ public static class PlatformCrates
     /// <returns>True when the folder was (re)written.</returns>
     /// <exception cref="FrontendBuildException">An archive cannot be read, or the folder holds
     /// something this library did not write.</exception>
-    internal static bool ExtractTo(CrateBundleMerge merge, string directory)
+    internal static bool ExtractTo(CrateBundleMerge merge, string directory) => ExtractTo(merge, directory, out _);
+
+    /// <summary>
+    /// <see cref="ExtractTo(CrateBundleMerge, string)"/>, also naming every crate whose CONTENT
+    /// changed under the same name and version (its <c>.cargo-checksum.json</c> differs from the
+    /// one the folder held): cargo does not compile such a crate again by itself (see
+    /// <see cref="CompiledCrates"/>).
+    /// </summary>
+    /// <param name="merge">The platform's archive and the checked bundles.</param>
+    /// <param name="directory">The vendor folder; it belongs to this method.</param>
+    /// <param name="changedCrates">The package names of the crates whose content changed.</param>
+    /// <returns>True when the folder was (re)written.</returns>
+    internal static bool ExtractTo(CrateBundleMerge merge, string directory, out IReadOnlyList<string> changedCrates)
     {
+        changedCrates = Array.Empty<string>();
         var root = Path.GetFullPath(directory);
         var stamp = Path.Combine(root, StampFileName);
         RequireOwned(root);
@@ -156,6 +204,7 @@ public static class PlatformCrates
 
         BuildOutputFolder.EnsureIgnoreFile(staging);
         File.WriteAllText(Path.Combine(staging, StampFileName), hash + "\n");
+        changedCrates = ChangedCrates(root, staging);
         if (Directory.Exists(root))
         {
             Directory.Delete(root, recursive: true);
@@ -236,6 +285,50 @@ public static class PlatformCrates
         => Directory.Exists(directory)
             ? Directory.EnumerateDirectories(directory).Select(Path.GetFileName).Where(n => !n.StartsWith('.')).OrderBy(n => n, StringComparer.Ordinal).ToList()
             : Array.Empty<string>();
+
+    /// <summary>
+    /// The platform's crates whose content differs from crates.io's under the same version (web-sys,
+    /// patched by rule). A frontend may have compiled crates.io's copy of such a crate before its
+    /// vendor folder held the platform's - from crates.io in the earlier
+    /// <see cref="CrateMode.ApplicationAddsCrates"/>, or after the vendor folder was deleted - and
+    /// cargo, which knows the two by the same name, version and source, would keep that one.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> PatchedCrateNames = new[] { "web-sys" };
+
+    /// <summary>
+    /// The crates of the new folder whose content changed under the same version: a
+    /// <c>.cargo-checksum.json</c> that differs from the old folder's, and a patched crate the old
+    /// folder did not hold (see <see cref="PatchedCrateNames"/>).
+    /// </summary>
+    private static IReadOnlyList<string> ChangedCrates(string before, string after)
+    {
+        var changed = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var folder in ListCrates(after))
+        {
+            var oldChecksums = Path.Combine(before, folder, ".cargo-checksum.json");
+            var newChecksums = Path.Combine(after, folder, ".cargo-checksum.json");
+            if (!File.Exists(newChecksums))
+            {
+                continue;
+            }
+
+            var manifest = Path.Combine(after, folder, "Cargo.toml");
+            var (name, _) = File.Exists(manifest) ? CrateBundleMerge.ReadPackage(File.ReadAllText(manifest, Encoding.UTF8)) : (null, null);
+            if (name == null)
+            {
+                continue;
+            }
+
+            if (File.Exists(oldChecksums)
+                ? !File.ReadAllBytes(oldChecksums).AsSpan().SequenceEqual(File.ReadAllBytes(newChecksums))
+                : PatchedCrateNames.Contains(name, StringComparer.Ordinal))
+            {
+                changed.Add(name);
+            }
+        }
+
+        return changed.ToList();
+    }
 
     private static void RequireOwned(string root)
     {

@@ -17,6 +17,8 @@ public enum ResponseCompression
     /// <c>[WireFile]</c> answer is compressed when its type is JSON or is in
     /// <see cref="PlatformBackendOptions.CompressedFileTypes"/>; types that are compressed
     /// already (images, archives, PDF, WOFF fonts, audio, video) are not in that set by default.
+    /// The same holds for a file source's whole-file answers (a GET without a <c>Range</c>
+    /// header) and its list; its range answers are never compressed.
     /// </summary>
     FileAnswers,
 

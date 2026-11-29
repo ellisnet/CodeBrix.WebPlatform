@@ -105,6 +105,12 @@
     <!-- The platform's lock file: written into a frontend that has no Cargo.lock yet. -->
     <EmbeddedResource Include="Rust\platform-crates\Cargo.lock"
                       LogicalName="CodeBrix.WebPlatform.FrontendBuilder.PlatformCrates/Cargo.lock" />
+    <!--
+      The cargo features of the platform's web-sys that carry released declarations (generated
+      with the patched web-sys by the maintainer tool; PlatformCrates.ReleasedWebSysFeatures).
+    -->
+    <EmbeddedResource Include="Rust\vendoring\web-sys\RELEASED-FEATURES.txt"
+                      LogicalName="CodeBrix.WebPlatform.FrontendBuilder.PlatformCrates/web-sys-released-features.txt" />
   </ItemGroup>
 
   <!--

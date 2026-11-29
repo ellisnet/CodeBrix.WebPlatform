@@ -25,6 +25,20 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 web-sys = "0.3"
 js-sys = "0.3"
+# An XML reader for every frontend (approved by the repository owner at this version, 2026-11-28).
+# It READS XML into a read-only tree; it does not write XML. Default features (std, positions).
+roxmltree = "=0.21.2"
+# DEFLATE, zlib and gzip, compressing and decompressing, for every frontend (approved by the
+# repository owner at this version, 2026-11-28). Default features: the pure-Rust backend
+# (miniz_oxide, with crc32fast); no C library. zlib-rs, an optional dependency, is named by the
+# lock and vendored for an offline resolve, but nothing compiles it. Rust/vendoring/flate2.
+flate2 = "=1.1.11"
+# A SECOND version of miniz_oxide beside the 0.9.1 flate2 brings (as the set carries syn 2 and
+# syn 3): the CodeBrix.WebPlatform.WebGpu package's PNG decoder (png 0.18) needs the 0.8 line
+# directly, with its `simd` feature, and the strict rule lets a package carry only the
+# platform's versions of a crate the platform carries. It can go when that decoder moves to
+# a release on the newer line. Rust/vendoring/flate2/UPGRADE-README.txt.
+miniz_oxide_0_8 = { package = "miniz_oxide", version = "=0.8.9", features = ["simd"] }
 
 [features]
 # Hot reload for `dx serve` (an application's own `devtools` feature turns this on).

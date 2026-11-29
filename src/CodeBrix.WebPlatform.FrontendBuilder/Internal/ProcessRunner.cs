@@ -17,6 +17,10 @@ internal sealed class ProcessRunner
 {
     private readonly TextWriter _output;
 
+    /// <summary>One lock for every line written, so that a program's output and the progress
+    /// lines of work running beside it (the serve's crate watcher) never interleave inside a line.</summary>
+    private readonly object _writeGate = new();
+
     /// <summary>
     /// Creates a runner.
     /// </summary>
@@ -67,7 +71,21 @@ internal sealed class ProcessRunner
         }
 
         var captured = new StringBuilder();
+        var standardOutput = new StringBuilder();
         var gate = new object();
+        void HandleOutput(string line)
+        {
+            if (line != null)
+            {
+                lock (gate)
+                {
+                    standardOutput.Append(line).Append('\n');
+                }
+            }
+
+            Handle(line);
+        }
+
         void Handle(string line)
         {
             if (line == null)
@@ -80,13 +98,16 @@ internal sealed class ProcessRunner
                 captured.Append(line).Append('\n');
                 if (echo)
                 {
-                    _output.WriteLine("    " + line);
+                    lock (_writeGate)
+                    {
+                        _output.WriteLine("    " + line);
+                    }
                 }
             }
         }
 
         using var process = new Process { StartInfo = start, EnableRaisingEvents = true };
-        process.OutputDataReceived += (_, e) => Handle(e.Data);
+        process.OutputDataReceived += (_, e) => HandleOutput(e.Data);
         process.ErrorDataReceived += (_, e) => Handle(e.Data);
         try
         {
@@ -119,12 +140,18 @@ internal sealed class ProcessRunner
         }
 
         process.WaitForExit();
-        return new ProcessResult { ExitCode = process.ExitCode, Output = captured.ToString() };
+        return new ProcessResult { ExitCode = process.ExitCode, Output = captured.ToString(), StandardOutput = standardOutput.ToString() };
     }
 
     /// <summary>
     /// Writes a progress line.
     /// </summary>
     /// <param name="message">The message.</param>
-    public void Say(string message) => _output.WriteLine(message);
+    public void Say(string message)
+    {
+        lock (_writeGate)
+        {
+            _output.WriteLine(message);
+        }
+    }
 }

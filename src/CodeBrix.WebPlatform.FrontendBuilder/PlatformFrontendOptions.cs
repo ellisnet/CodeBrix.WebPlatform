@@ -132,7 +132,8 @@ public sealed class PlatformFrontendOptions
 
     /// <summary>
     /// Where the frontend's crates come from: the platform's crates only, offline (the default),
-    /// or crates.io because the application adds crates of its own. See <see cref="Crates.CrateMode"/>.
+    /// or also crates.io for the crates the application adds, beside the platform's and the
+    /// bundles' crates. See <see cref="Crates.CrateMode"/>.
     /// </summary>
     public CrateMode CrateMode { get; set; } = CrateMode.PlatformCratesOnly;
 

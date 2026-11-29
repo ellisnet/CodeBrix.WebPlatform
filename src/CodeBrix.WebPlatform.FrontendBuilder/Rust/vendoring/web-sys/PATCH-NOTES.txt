@@ -1,0 +1,96 @@
+================================================================================
+PATCH NOTES: web-sys - the released declarations
+================================================================================
+
+THE PATCH (one, made by rule; never a hand-written diff)
+  What it changes: in src/features/gen_*.rs of the crates.io archive beside
+    this file, lines that read exactly `#[cfg(web_sys_unstable_apis)]` are
+    removed in front of the declarations the release rule proves purely
+    additive, and each file that loses such a line gets ONE change notice
+    as its first lines (THE CHANGE NOTICE, below). Nothing else in any file
+    changes, and every other file stays byte for byte as crates.io
+    published it; .cargo-checksum.json is written again for the new
+    contents, with the archive's crates.io checksum as its "package" entry
+    (so no Cargo.lock that records web-sys moves).
+  Why: the repository owner's ruling of 2026-11-28. crates.io's web-sys
+    hides those declarations behind one global build switch
+    (--cfg=web_sys_unstable_apis), all or nothing, and the switch also
+    REPLACES stable forms that applications rely on (MouseEvent's
+    coordinates, Element's scroll offsets, Performance's mark and measure,
+    Geolocation, the canvas image data). The platform's copy releases every
+    declaration that only adds - gamepad rumble, the screen wake lock and the
+    rest - so that a package or an application can use one by switching on
+    its cargo feature, with no switch, no patch of its own and no binding of
+    its own; and keeps every replacing form hidden for ever.
+  Effect: a build WITHOUT the switch (every platform build) gains the
+    released declarations and loses nothing; every stable declaration is
+    unchanged. A build that set the switch would get exactly what crates.io's
+    web-sys gives with it (the platform never sets it).
+  How it is proved: per declaration, by the rule
+    (libs/CodeBrix.WebPlatform.LibraryChecker/WebSys/WebSysReleaseRule.cs;
+    MAINTAINER-README.txt, THE ONE PATCHED PLATFORM CRATE: web-sys); the gate
+    (`LibraryChecker patches`) reproduces the patch from the archive and
+    proves, independently of the rule, that only such lines were removed,
+    that every modified file begins with the change notice and no other file
+    carries it, and that none was removed from a twin of a
+    cfg(not(web_sys_unstable_apis))
+    form (a declaration with the same Rust name or binding the same
+    JavaScript name in a file that has such a form).
+    RELEASE-RECORD.txt lists every line of the switch: removed, or kept with
+    the reason.
+  The doc lines that say "This API is unstable and requires
+    `--cfg=web_sys_unstable_apis`" stay: they are upstream's text, and a
+    released declaration remains one that upstream may change in a later
+    web-sys release (which the platform takes only by the owner's decision;
+    UPGRADE-README.txt).
+  When it can be dropped: when upstream releases the declarations itself (or
+    the owner decides otherwise). A new web-sys version is patched by the
+    same rule.
+
+THE CHANGE NOTICE
+  Written by the tool, by rule, at the top of every file it modifies, and
+  in no other file; its exact text (with the archive's web-sys version) is
+  in RELEASE-RECORD.txt, under THE CHANGE NOTICE, and in
+  WebSysPatch.ChangeNotice. It says that the file is modified from the
+  crates.io release of web-sys of that version by the CodeBrix.WebPlatform
+  project, what was changed (lines `#[cfg(web_sys_unstable_apis)]` removed
+  from declarations that only add to the stable interface), that nothing
+  else in the file was changed, and that every change is recorded in
+  RELEASE-RECORD.txt in this repository. It names no person, carries no
+  date and no version of ours, so it does not go stale; only the web-sys
+  version in it moves, with the archive.
+  Its form: plain `//` line comments (never `///` or `//!`, which are
+  documentation), placed before everything in the file - before the inner
+  attributes (`#![allow(...)]`) that open every generated binding file -
+  which is always valid Rust (a comment is whitespace to the compiler) and
+  changes nothing the compiler or rustdoc sees; only rustdoc's source view
+  shows it, with the lines below it moved down. A file that began with a
+  byte order mark or a shebang line would get it after those (none does).
+  The patch changes Rust source only; a gate line in any other file would
+  stop the patch (none exists).
+
+THE LICENCE
+  web-sys is offered as MIT OR Apache-2.0; the licence elected for it is
+  Apache-2.0 (the repository owner's ruling, 2026-11-28: stay with Apache
+  and carry the notes of the change it asks for; the gate's preference,
+  tools/licensing). Its section 4 conditions for redistributing the
+  modified crate are met so:
+    4(a) a copy of the licence: LICENSE-APACHE (and LICENSE-MIT) stays in
+         the crate unchanged, wherever the crate travels (the
+         FrontendBuilder package's archive, an add-in package's archive, an
+         application's vendor folder), and the generated platform-crates
+         notices reproduce it; the gate requires the file in the crate.
+    4(b) prominent notices in modified files: THE CHANGE NOTICE above, in
+         every modified file, required there and refused anywhere else by
+         the gate. The change is also stated in the platform crates'
+         notices header and in the root THIRD-PARTY-NOTICES.txt.
+    4(c) retaining notices: every copyright, patent, trademark and
+         attribution notice of the crate is kept - only exact gate lines
+         are removed, which the gate proves line by line.
+    4(d) a NOTICE file: the crates.io release ships none; the gate fails if
+         an archive does, so that its text is carried before such a
+         release is taken.
+
+================================================================================
+END OF PATCH NOTES
+================================================================================

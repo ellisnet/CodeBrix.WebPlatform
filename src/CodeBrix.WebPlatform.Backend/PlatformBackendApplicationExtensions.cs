@@ -4,6 +4,7 @@ using System.Linq;
 using CodeBrix.WebPlatform.Backend.Applications;
 using CodeBrix.WebPlatform.Backend.Internal;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.Core.FileSources;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,10 +24,11 @@ public static class PlatformBackendApplicationExtensions
     /// Adds the platform's part of the pipeline and serves the frontend applications that the
     /// frontend manifest in the built frontend (<c>frontend-built/</c> in the content root,
     /// <see cref="BuiltFrontend.FolderName"/>) names (read once, here), and the developer's own
-    /// files of the web root (<c>wwwroot/</c>). Without a manifest no frontend application is
-    /// served, and the API works as usual. While the offline file is in the web root the backend
-    /// is offline (<see cref="PlatformBackendPaths.OfflineFileName"/>). Call it early: after
-    /// <c>builder.Build()</c> and anything that must see every answer (<c>UseHsts</c>, for
+    /// files of the web root (<c>wwwroot/</c>), and the file sources the backend declares
+    /// (<c>[assembly: WireFileSource(...)]</c>, below <see cref="PlatformBackendPaths.FileSources"/>).
+    /// Without a manifest no frontend application is served, and the API works as usual. While
+    /// the offline file is in the web root the backend is offline
+    /// (<see cref="PlatformBackendPaths.OfflineFileName"/>). Call it early: after <c>builder.Build()</c> and anything that must see every answer (<c>UseHsts</c>, for
     /// example), and BEFORE the application's own <c>UseRouting</c>, rate limiter,
     /// authentication, authorization, <c>MapControllers</c> and hubs.
     /// </summary>
@@ -36,7 +38,9 @@ public static class PlatformBackendApplicationExtensions
     /// <exception cref="InvalidOperationException"><c>AddPlatformBackend</c> was not called, the
     /// request marker check is on and the backend declares no marker, or an option has a value
     /// that cannot be used (a Content-Security-Policy or Cache-Control that is not one line, an
-    /// entry of a table or set that cannot be read); the message says what to do.</exception>
+    /// entry of a table or set that cannot be read), a file source declaration cannot be used (its
+    /// type cannot be made, its name breaks a rule), or an excluded file source is not declared;
+    /// the message says what to do.</exception>
     /// <exception cref="FrontendManifestException">The built frontend has a manifest that cannot be used.</exception>
     public static WebApplication UsePlatformBackend(this WebApplication app)
     {
@@ -99,6 +103,8 @@ public static class PlatformBackendApplicationExtensions
                 + "Switch it on, or call UsePlatformBackend() without applications.");
         }
 
+        var fileSources = app.Services.GetRequiredService<FileSourceRegistry>();
+        FileSourceServing.CheckOptions(fileSources, options);
         var builtFrontendPath = Path.GetFullPath(Path.Combine(environment.ContentRootPath, BuiltFrontend.FolderName));
         if (options.ServeFrontendApplications && readManifest)
         {
@@ -138,6 +144,9 @@ public static class PlatformBackendApplicationExtensions
             app.Use(next => new SecurityHeadersMiddleware(next, contentSecurityPolicy).InvokeAsync);
         }
 
+        //A request the server refuses while it is read (a body over the size limit) gets the standard body below /api.
+        app.Use(next => new BadRequestMiddleware(next, logger).InvokeAsync);
+
         if (options.AddProblemBodiesToStatusCodes)
         {
             app.UseStatusCodePages(ApiStatusCodePages.HandleAsync);
@@ -173,6 +182,11 @@ public static class PlatformBackendApplicationExtensions
             FrontendServing.MapFallbacks(app, applications, UseFiles);
             FrontendServing.Describe(applications, files, options.FilePrecedence, logger);
         }
+
+        var fileSourceCompression = options.CompressResponses == ResponseCompression.None
+            ? FileSourceCompression.Off
+            : new FileSourceCompression(options.CompressResponses, compressedFileTypes);
+        FileSourceServing.Map(app, fileSources, options, fileSourceCompression, logger);
 
         if (options.AnswerUnknownApiRoutes)
         {

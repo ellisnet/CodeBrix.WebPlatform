@@ -31,6 +31,37 @@ public class PlatformCratesTests
     }
 
     [Fact]
+    public void ReleasedWebSysFeatures_lists_the_features_whose_released_declarations_the_platforms_web_sys_has()
+    {
+        //Act
+        var features = PlatformCrates.ReleasedWebSysFeatures;
+
+        //Assert
+        features.Should().Contain(new[] { "Gamepad", "GamepadHapticActuator", "Navigator", "WakeLock", "WakeLockSentinel" });
+        features.Should().OnlyContain(f => f.Length > 0 && !f.StartsWith('#') && !f.Contains(' '));
+        features.Should().Equal(features.OrderBy(f => f, StringComparer.Ordinal));
+        PlatformCrates.ReleasedWebSysFeaturesText.Should().StartWith("# web-sys ");
+    }
+
+    [Fact]
+    public void the_archive_carries_the_platforms_web_sys_with_its_released_declarations_and_roxmltree()
+    {
+        //Arrange
+        using var zip = ZipFile.OpenRead(PlatformCrates.GetArchivePath());
+        var gamepad = zip.Entries.Single(e => e.FullName.Replace('\\', '/').EndsWith("/src/features/gen_Gamepad.rs", StringComparison.Ordinal) && e.FullName.Replace('\\', '/').StartsWith("web-sys-", StringComparison.Ordinal));
+
+        //Act
+        using var reader = new StreamReader(gamepad.Open());
+        var text = reader.ReadToEnd();
+
+        //Assert
+        text.Should().Contain("pub fn vibration_actuator(");
+        text.Split('\n').Should().NotContain(l => l.Trim() == "#[cfg(web_sys_unstable_apis)]");
+        text.Should().StartWith("// ====").And.Contain("NOTICE OF CHANGE (Apache License, Version 2.0, section 4(b))");
+        zip.Entries.Should().Contain(e => e.FullName.Replace('\\', '/') == "roxmltree-0.21.2/Cargo.toml");
+    }
+
+    [Fact]
     public void the_archive_holds_exactly_the_crates_the_platforms_lock_file_names()
     {
         //Arrange

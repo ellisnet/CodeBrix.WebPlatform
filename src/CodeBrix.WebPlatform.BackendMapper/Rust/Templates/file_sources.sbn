@@ -1,0 +1,84 @@
+{{ marker }} from {{ assembly_name }}. Do not edit: this file is rewritten on every build.
+//
+// One module per file source the backend declares (`[assembly: WireFileSource]`). Each fetches a
+// file BY ITS NAME in the source - its address, its bytes, its body in pieces as they arrive, a
+// part of it, or its body in pieces from an offset - and the source's list of files. Every
+// function goes through the shared client, like the generated REST functions: the session refresh
+// and retry for a source that needs sign-in, and an error answer (the standard JSON problem body)
+// as an `ApiError`. The client's types are written through the `client` module, never imported.
+
+use {{ shared_crate }}::api::client::{self, Auth, Method};
+use {{ shared_crate }}::api::ApiResult;
+use {{ shared_crate }}::query::encode;
+use serde::{Deserialize, Serialize};
+
+/// One file of a file source, as the source's `list()` gives it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileSourceEntry {
+    /// The file's name in its source (`cards/ace-of-spades.svg`): what the functions take.
+    pub name: String,
+    /// The content type it is served with.
+    pub content_type: String,
+    /// Its size in bytes.
+    pub length: u64,
+    /// Its strong ETag, with its double quotes, as the file's answers carry it.
+    pub etag: String,
+    /// When it last changed (an ISO 8601 instant), when the source knows it.
+    #[serde(default)]
+    pub last_modified: Option<String>,
+}
+
+/// The address of a file of a source: the source's address, then each `/`-separated segment of
+/// the file's name, encoded on its own.
+fn file_address(source_path: &str, name: &str) -> String {
+    let mut address = String::from(source_path);
+    for segment in name.split('/') {
+        address.push('/');
+        address.push_str(&encode(segment));
+    }
+    address
+}
+{{~ for s in file_sources ~}}
+
+/// The file source `{{ s.wire_name }}` (`{{ s.clr_name }}`, {{ s.sign_in_doc }}).
+pub mod {{ s.module }} {
+    use super::*;
+
+    /// The source's name, as the backend declares it.
+    pub const NAME: &str = "{{ s.wire_name }}";
+
+    /// The source's address: its list of files, and each file below it.
+    pub const PATH: &str = "{{ s.path }}";
+
+    /// The address of a file of the source ({{ s.sign_in_doc }}), for the browser to fetch or show.
+    pub fn url(name: &str) -> String {
+        file_address(PATH, name)
+    }
+
+    /// `GET {{ s.path }}` ({{ s.sign_in_doc }}), the files of the source.
+    pub async fn list() -> ApiResult<Vec<FileSourceEntry>> {
+        client::send_json(Method::GET, PATH, None, {{ s.auth }}).await
+    }
+
+    /// `GET {{ s.path }}/<name>` ({{ s.sign_in_doc }}), the file read as bytes.
+    pub async fn bytes(name: &str) -> ApiResult<Vec<u8>> {
+        client::send_bytes(Method::GET, &url(name), None, {{ s.auth }}).await
+    }
+
+    /// `GET {{ s.path }}/<name>` ({{ s.sign_in_doc }}), the file's body in pieces as they arrive.
+    pub async fn stream(name: &str) -> ApiResult<client::ByteStream> {
+        client::send_stream(Method::GET, &url(name), None, {{ s.auth }}).await
+    }
+
+    /// `GET {{ s.path }}/<name>` ({{ s.sign_in_doc }}), a part of the file, with where it sits and the size of the whole file.
+    pub async fn range(name: &str, range: client::ByteRange) -> ApiResult<client::FilePart> {
+        client::send_range(Method::GET, &url(name), None, {{ s.auth }}, range).await
+    }
+
+    /// `GET {{ s.path }}/<name>` ({{ s.sign_in_doc }}), the file's body in pieces from a byte offset to its end.
+    pub async fn stream_from(name: &str, offset: u64) -> ApiResult<client::ByteStream> {
+        client::send_stream_from(Method::GET, &url(name), None, {{ s.auth }}, offset).await
+    }
+}
+{{~ end ~}}
