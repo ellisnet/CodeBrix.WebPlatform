@@ -299,11 +299,10 @@ NuGet reports a version conflict and the sample cannot use both); the backend
 references CodeBrix.WebPlatform.Backend at the same platform version. The
 versions are in SoundAndPicture.BuildFrontend.csproj
 (WebPlatformPackageVersion, WebGpuPackageVersion, AudioPackageVersion) and
-SoundAndPicture.Api.csproj (WebPlatformPackageVersion). FOR NOW they are
-UNPUBLISHED versions from local folders of packages (restore with
-RestoreAdditionalProjectSources naming those folders, separated by
-semicolons; no nuget.config); they move to the published versions before the
-sample is released.
+SoundAndPicture.Api.csproj (WebPlatformPackageVersion). Every one of them is
+a PUBLISHED package from nuget.org, like any other application's: there is no
+local package feed (no nuget.config, no folder of local .nupkg files). Set a
+new version here only once nuget.org serves it.
 
 A NEW AUDIO OR GRAPHICS PACKAGE WHOSE CRATE VERSION DID NOT CHANGE: cargo
 keeps its compiled copy of the crate in frontend/target/ (the vendored

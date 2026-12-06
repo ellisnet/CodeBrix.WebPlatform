@@ -16,10 +16,10 @@
       of the CodeBrix.WebPlatform.WebGpu packages (built and published together) and the version of the
       CodeBrix.WebPlatform.Audio package. The WebGpu packages and the Audio package each pin
       CodeBrix.WebPlatform.Core EXACTLY: both must pin the WebPlatformPackageVersion below, or NuGet reports a version
-      conflict. FOR NOW all three are UNPUBLISHED versions (see MAINTAINER-README.txt, THE PACKAGES); they move to
-      published versions before the sample is released.
+      conflict. All of them are published packages from nuget.org: set a version here only once nuget.org serves it
+      (see MAINTAINER-README.txt, THE PACKAGES).
     -->
-    <WebPlatformPackageVersion>1.0.333.404</WebPlatformPackageVersion>
+    <WebPlatformPackageVersion>1.0.340.542</WebPlatformPackageVersion>
     <WebGpuPackageVersion>1.0.333.430</WebGpuPackageVersion>
     <AudioPackageVersion>1.0.333.413</AudioPackageVersion>
   </PropertyGroup>

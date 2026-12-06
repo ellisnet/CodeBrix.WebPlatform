@@ -18,10 +18,9 @@
   <PropertyGroup>
     <!--
       ONE version for every CodeBrix.WebPlatform package, the same as in the build program's project file
-      (build/SoundAndPicture.BuildFrontend). FOR NOW an UNPUBLISHED version (see MAINTAINER-README.txt, THE PACKAGES);
-      it moves to the published version before the sample is released.
+      (build/SoundAndPicture.BuildFrontend): published, from nuget.org (see MAINTAINER-README.txt, THE PACKAGES).
     -->
-    <WebPlatformPackageVersion>1.0.333.404</WebPlatformPackageVersion>
+    <WebPlatformPackageVersion>1.0.340.542</WebPlatformPackageVersion>
   </PropertyGroup>
 
   <ItemGroup>
