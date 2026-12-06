@@ -20,8 +20,8 @@
       (see MAINTAINER-README.txt, THE PACKAGES).
     -->
     <WebPlatformPackageVersion>1.0.340.542</WebPlatformPackageVersion>
-    <WebGpuPackageVersion>1.0.333.430</WebGpuPackageVersion>
-    <AudioPackageVersion>1.0.333.413</AudioPackageVersion>
+    <WebGpuPackageVersion>1.0.340.1091</WebGpuPackageVersion>
+    <AudioPackageVersion>1.0.340.1113</AudioPackageVersion>
   </PropertyGroup>
 
   <ItemGroup>
