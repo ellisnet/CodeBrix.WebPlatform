@@ -410,7 +410,7 @@ pub async fn paused_stands_still(ctx: &Ctx) -> Outcome {
     )
 }
 
-/// The review's HIGH finding, as an application meets it: a sound is queued, THEN a fresh clock is made the
+/// Taking control with a sound queued, as an application meets it: a sound is queued, THEN a fresh clock is made the
 /// controller and its canvas drawn - taking control must not seek the timeline (which would drop the sound).
 pub async fn take_control(ctx: &Ctx) -> Outcome {
     let engine = &ctx.engine;

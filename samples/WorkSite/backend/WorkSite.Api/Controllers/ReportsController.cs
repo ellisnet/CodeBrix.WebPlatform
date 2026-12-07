@@ -20,12 +20,15 @@ namespace WorkSite.Api.Controllers;
 public sealed class ReportsController : WorkSiteControllerBase
 {
     private readonly IReportRepository _reports;
+    private readonly TimeProvider _time;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="reports">Computes the reports.</param>
-    public ReportsController(IReportRepository reports)
+    /// <param name="time">The clock "the current month" is read from.</param>
+    public ReportsController(IReportRepository reports, TimeProvider time)
     {
         _reports = reports;
+        _time = time;
     }
 
     /// <summary>Totals and grouped rows over a date range.</summary>
@@ -73,7 +76,10 @@ public sealed class ReportsController : WorkSiteControllerBase
     /// <param name="clientId">Only this client's entries.</param>
     /// <param name="projectId">Only this project's entries.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
-    /// <returns>200 <c>text/csv</c> as an attachment; 400 for invalid parameters.</returns>
+    /// <returns>
+    /// 200 <c>text/csv</c> as an attachment, with <c>Cache-Control: no-store</c> (one user's records are never kept in
+    /// a cache); 400 for invalid parameters.
+    /// </returns>
     [HttpGet("export.csv")]
     [WireFile]
     public async Task<IActionResult> Export([FromQuery] DateOnly? from, [FromQuery] DateOnly? to,
@@ -88,12 +94,13 @@ public sealed class ReportsController : WorkSiteControllerBase
 
         var rows = await _reports.GetExportRowsAsync(CurrentUserId, start, end, clientId, projectId, cancellationToken);
         Response.Headers.ContentDisposition = $"attachment; filename=\"{CsvExport.FileName(start, end)}\"";
+        Response.Headers.CacheControl = "no-store";
         return Content(CsvExport.Build(rows), "text/csv; charset=utf-8");
     }
 
-    private static (DateOnly From, DateOnly To) Range(ValidationErrors errors, DateOnly? from, DateOnly? to)
+    private (DateOnly From, DateOnly To) Range(ValidationErrors errors, DateOnly? from, DateOnly? to)
     {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var today = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
         var start = from ?? ReportPeriods.StartOfMonth(today);
         var end = to ?? ReportPeriods.EndOfMonth(today);
         if (start > end)

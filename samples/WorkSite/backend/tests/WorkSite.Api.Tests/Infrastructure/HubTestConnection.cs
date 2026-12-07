@@ -43,7 +43,7 @@ public sealed class HubTestConnection : IAsyncDisposable
     /// one; a hub method call made after this returns is always handled after the adding.
     /// </summary>
     /// <param name="factory">The application under test.</param>
-    /// <param name="path">The hub's path, such as <c>/hubs/clock</c>.</param>
+    /// <param name="path">The hub's path, such as <c>/api/hubs/clock</c>.</param>
     /// <param name="signedInAs">The client whose session cookies are sent; null for a visitor.</param>
     /// <param name="origin">The <c>Origin</c> header; null to send none.</param>
     /// <returns>The open connection.</returns>
@@ -88,7 +88,11 @@ public sealed class HubTestConnection : IAsyncDisposable
     /// <summary>Calls a hub method and waits for its answer.</summary>
     /// <param name="target">The method name.</param>
     /// <param name="arguments">The arguments.</param>
-    /// <returns>The result (an undefined element when the method returns nothing).</returns>
+    /// <returns>
+    /// The completion's <c>result</c>: a JSON null for a method that returns a plain <see cref="Task"/> (the
+    /// server still sends <c>"result": null</c>); an undefined element only if a completion arrives with no
+    /// <c>result</c> at all.
+    /// </returns>
     /// <exception cref="HubTestException">The method answered with an error.</exception>
     public async Task<JsonElement> InvokeAsync(string target, params object[] arguments)
     {

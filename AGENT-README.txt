@@ -1421,11 +1421,23 @@ the application never locks a frontend out.
         public string FilePath { get; }
         public string Problem { get; }     // what is wrong, alone
     }
+    public static class FrontendManifestWriter
+        // CodeBrix.WebPlatform.FrontendBuilder.Applications
+    {
+        public static string Create(FrontendApplicationSet applications);
+            // the file's text (UTF-8, line feeds)
+        public static string Write(string builtFrontendDirectory,
+            FrontendApplicationSet applications);
+            // replaces the file (creating the folder); returns its path
+        public static string GetPath(string builtFrontendDirectory);
+    }
 
 The reader is strict: anything the frontend build of the same release would
 not have written is refused with a FrontendManifestException whose message
 names the file and says to build the frontend again. The application does
-not normally call the reader; UsePlatformBackend does.
+not normally call the reader or the writer: UsePlatformBackend reads the
+file and the frontend build writes it (the writer is for a test or a tool
+that fills a built frontend folder of its own).
 
 
 THE BUILT FRONTEND FOLDER AND wwwroot/
@@ -1586,6 +1598,14 @@ stylesheet's @font-face rule. Under the platform's Content-Security-Policy
 nothing is added for it: with no font-src, default-src 'self' allows a font
 from the site itself (a policy that does set font-src must include 'self').
 A font from another site is not allowed.
+
+WHICH FONT IS YOUR APPLICATION'S CHOICE. An application may supply and use
+fonts of its own; this is intended and supported. The CodeBrix.WebPlatform
+packages ship no font, and the CodeBrix.WebPlatform libraries use and name
+only fonts that ship in a CodeBrix.* NuGet package. The examples below use
+Roboto, the font of the CodeBrix.Platform.Fonts.Roboto package, which the
+WorkSite sample sets its text in; any font whose licence lets you ship it
+works the same way.
 
 THE FIXED-NAME ASSETS FOLDER (the usual route; the WorkSite sample does
 this). The font lives in a folder of the frontend's assets, with its
@@ -3893,6 +3913,25 @@ inside the layout, so that the layout stays on screen and a fallback shows:
         Outlet::<Route> {}
     }
 
+A PIECE THAT DOES NOT DOWNLOAD (the connection fails, or the file is not
+on the server) is not loaded for the rest of that page load: the browser's
+console shows "Failed to load wasm-split module", and whatever waits for
+the piece waits for good. A route or a lazy component stays on its
+SuspenseBoundary fallback; a LazyLoader's load() and a #[wasm_split]
+function's call do not complete (load() does not answer false). No error
+reaches the application's code, the pages already loaded keep working, and
+the piece is tried again only when the page is loaded again.
+
+LOADING A PIECE AHEAD OF TIME. A LazyLoader's download (with the shared
+chunks it needs) starts when its load() is first AWAITED, not when load()
+is called; every later load() waits for that same download, or answers at
+once when it is done, and call() before the piece has arrived answers
+Err(FailedToLoad). So a page that expects to need a piece soon can start it
+early, for example spawn(async { PANEL.load().await; }) when it opens, and
+the later load() is ready at once. Routes, lazy components and
+#[wasm_split] functions have no loader to call: their piece downloads when
+it is first shown or first called.
+
 A WARNING PER ROUTE. With the feature on, the router macro generates a
 function and a loader per route named after the route in camel case
 (route<Name><hash>), which the compiler reports as non_snake_case, once per
@@ -4347,8 +4386,12 @@ WHAT THE CRATE PROVIDES (Rust)
       looked at the session and said no: a 4xx answer other than 408 and 429
       (or there is no refresh path). Then the session ends:
       on_session_ended is called and the request fails with Unauthorized
-      (as it does when the request is 401 again after a renewed session). A
-      refresh FAILS - Failed(error) - when it did not settle the session:
+      (as it does when the request is 401 again after a renewed session).
+      refresh_session() called directly and refused only returns Refused:
+      on_session_ended is NOT called (only a request whose refresh is
+      refused calls it), so code of your own that refreshes ends the
+      session itself. A refresh FAILS - Failed(error) - when it did not
+      settle the session:
       no answer (error = Network { cause }), a request that could not be
       sent (NotSent { cause }), or an answer that only says "not now": a
       5xx (503 with code "offline" while the site is offline), 408, 429, or

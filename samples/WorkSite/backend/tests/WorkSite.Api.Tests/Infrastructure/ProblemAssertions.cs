@@ -17,6 +17,7 @@ public static class ProblemAssertions
     /// <param name="status">The expected status.</param>
     /// <param name="code">The expected code.</param>
     /// <returns>The body, for further checks.</returns>
+    [CustomAssertion]
     public static async Task<JsonElement> ShouldBeProblemAsync(this HttpResponseMessage response, HttpStatusCode status, string code)
     {
         response.StatusCode.Should().Be(status);
@@ -46,6 +47,7 @@ public static class ProblemAssertions
     /// <summary>Asserts an empty 401.</summary>
     /// <param name="response">The response.</param>
     /// <returns>A task that completes when checked.</returns>
+    [CustomAssertion]
     public static async Task ShouldBeEmptyUnauthorizedAsync(this HttpResponseMessage response)
     {
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);

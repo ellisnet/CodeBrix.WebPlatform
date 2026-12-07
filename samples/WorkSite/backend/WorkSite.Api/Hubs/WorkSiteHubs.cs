@@ -10,12 +10,16 @@ namespace WorkSite.Api.Hubs;
 /// <summary>Registers and maps the SignalR hubs.</summary>
 public static class WorkSiteHubs
 {
-    /// <summary>Adds SignalR, the hubs' shared state and the background tasks that feed them.</summary>
+    /// <summary>
+    /// Adds SignalR, the hubs' shared state and the background tasks that feed them, and the application's
+    /// clock.
+    /// </summary>
     /// <param name="services">The service collection.</param>
     /// <returns>The same collection.</returns>
     public static IServiceCollection AddWorkSiteHubs(this IServiceCollection services)
     {
         services.AddSignalR();
+        // The one clock the hubs, the controllers and the demo seed read "now" from; the tests put a known one in its place.
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IUserIdProvider, HubUserIdProvider>();
         services.AddSingleton<ActivityFeed>();

@@ -33,6 +33,19 @@ AGENT-README FILES (consumer documentation, one per NuGet package)
       (LinuxX64, LinuxArm64, WindowsX64, MacOSArm64, MacOSX64) - the
       prebuilt dx and wasm-bindgen programs for one build machine.
 
+BLUEPRINTS (how-to recipes drawn from the sample applications)
+--------------------------------------------------------------
+  BLUEPRINTS-Index.md
+      Where to start: what the blueprints are, the conventions their code
+      blocks follow, the list of blueprint files and every recipe by title.
+  BLUEPRINTS-<Topic>.md
+      One file per topic; each recipe says when you want it, gives the
+      code and names the sample file it came from. Blocks marked Pattern
+      show a technique no sample application demonstrates. The index
+      lists the files.
+  BLUEPRINTS-NotYetCovered.md
+      The topics no sample application demonstrates yet.
+
 MAINTAINER AND EXTRAS
 ---------------------
   MAINTAINER-README.txt

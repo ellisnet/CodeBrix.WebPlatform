@@ -28,19 +28,22 @@ public sealed class TimeEntriesController : WorkSiteControllerBase
     private readonly IProjectRepository _projects;
     private readonly IClientRepository _clients;
     private readonly ChangeNotifier _changes;
+    private readonly TimeProvider _time;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="entries">The time entry store.</param>
     /// <param name="projects">The project store.</param>
     /// <param name="clients">The client store.</param>
     /// <param name="changes">Tells the user's other tabs about a change.</param>
+    /// <param name="time">The clock "today" is read from (a work date may be at most one day after it).</param>
     public TimeEntriesController(ITimeEntryRepository entries, IProjectRepository projects, IClientRepository clients,
-        ChangeNotifier changes)
+        ChangeNotifier changes, TimeProvider time)
     {
         _entries = entries;
         _projects = projects;
         _clients = clients;
         _changes = changes;
+        _time = time;
     }
 
     /// <summary>Lists one page of entries, newest work date first.</summary>
@@ -235,7 +238,7 @@ public sealed class TimeEntriesController : WorkSiteControllerBase
         return NoContent();
     }
 
-    private static ValidationErrors Validate(TimeEntryRequest request, out string description)
+    private ValidationErrors Validate(TimeEntryRequest request, out string description)
     {
         var errors = new ValidationErrors();
         if (!request.ProjectId.HasValue)
@@ -243,7 +246,7 @@ public sealed class TimeEntriesController : WorkSiteControllerBase
             errors.Add("projectId", "Choose a project.");
         }
 
-        InputRules.WorkDate(errors, request.WorkDate, DateOnly.FromDateTime(DateTime.UtcNow));
+        InputRules.WorkDate(errors, request.WorkDate, DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime));
         InputRules.Hours(errors, request.Hours);
         description = InputRules.OptionalText(errors, "description", request.Description, "Description",
             InputRules.MaxEntryDescriptionLength);

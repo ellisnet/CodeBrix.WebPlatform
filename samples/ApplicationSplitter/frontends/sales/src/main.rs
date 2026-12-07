@@ -1,6 +1,6 @@
 //! The sales application of the ApplicationSplitter sample, served below /sales and built with
 //! bundle splitting: each page's code is a piece of WebAssembly the browser downloads when the
-//! page is first opened (see `routes`), and two smaller pieces are split off by hand (see `lazy`).
+//! page is first opened (see `routes`), and smaller pieces are split off by hand (see `lazy`).
 //! A light theme: white cards on a pale grey page, with emerald as the one accent colour.
 
 mod components;

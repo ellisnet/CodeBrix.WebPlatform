@@ -103,7 +103,8 @@ public static class Program
 
     /// <summary>
     /// The sample's one frontend application, frontend/, without a name: it is served at the site root, and the
-    /// backend answers every path its API does not with the application's page.
+    /// backend answers every path its API does not with the application's page. Its Cargo.toml declares the
+    /// <c>devtools</c> feature, which <c>serve</c> switches on for hot reload.
     /// </summary>
     /// <param name="root">The sample's folder.</param>
     /// <param name="output">Where progress is written.</param>
@@ -113,6 +114,7 @@ public static class Program
         FrontendDirectory = Path.Combine(root, "frontend"),
         BackendProjectPath = BackendProject(root),
         CrateMode = CrateMode.PlatformCratesOnly,
+        ServeFeatures = { "devtools" },
         Output = output,
     };
 

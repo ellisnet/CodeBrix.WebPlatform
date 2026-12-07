@@ -5,6 +5,9 @@ using System.Threading.Tasks;
 using CodeBrix.WebPlatform.Core.Applications;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using WorkSite.Api;
 using WorkSite.Core.Contracts;
 using WorkSite.Core.Models;
@@ -16,7 +19,8 @@ namespace WorkSite.Api.Tests.Infrastructure;
 /// The real WorkSite pipeline over a fresh database on the test PostgreSQL server. Each test
 /// class that uses a factory as its class fixture gets its own database and its own content
 /// root: a temporary folder holding the backend's appsettings.json and, as the frontend build
-/// leaves it, the built frontend in frontend-built/.
+/// leaves it, the built frontend in frontend-built/. The backend's clock is a <see cref="TestClock"/>,
+/// so its UTC date is <see cref="TestClock.Today"/>.
 /// </summary>
 public class WorkSiteApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
@@ -49,6 +53,9 @@ public class WorkSiteApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     /// <summary>The built frontend the backend serves: frontend-built/ in the content root.</summary>
     public string BuiltFrontendDirectory => Path.Combine(ContentRoot, BuiltFrontend.FolderName);
+
+    /// <summary>The clock this factory's backend reads "now" from, in place of the system clock.</summary>
+    public TestClock Clock { get; } = new();
 
     /// <summary>The connection string of this factory's database.</summary>
     public string ConnectionString { get; private set; }
@@ -141,5 +148,10 @@ public class WorkSiteApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Logging:LogLevel:Default", "Warning");
         builder.UseSetting("Logging:LogLevel:Microsoft.AspNetCore", "Warning");
         builder.UseSetting("Logging:LogLevel:PgSql", "Warning");
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(Clock);
+        });
     }
 }

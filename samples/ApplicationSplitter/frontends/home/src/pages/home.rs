@@ -19,13 +19,13 @@ struct App {
 
 const APPS: [App; 3] = [
     App { name: "Home", path: "/", bundle: "One file", theme: "Light, indigo", pages: "Overview, How it works" },
-    App { name: "Sales", path: "/sales", bundle: "Split: a piece per page, plus three by hand", theme: "Light, emerald", pages: "Overview, Orders, Customers, New quote, Reports, Live" },
+    App { name: "Sales", path: "/sales", bundle: "Split: a piece per page, plus three by hand", theme: "Light, emerald", pages: "Overview, Orders, Customers, New quote, Reports, Live, Diagnostics" },
     App { name: "Admin", path: "/admin", bundle: "One file", theme: "Always dark, cyan", pages: "Users, Audit log, System, Settings" },
 ];
 
 /// What to watch for in the browser's network panel.
 const STEPS: [&str; 4] = [
-    "The first visit downloads the sales application's main file, the shared piece that holds what several pages use, and the piece of the page you opened.",
+    "The first visit downloads the sales application's main file, the shared pieces that hold what several pages use, and the piece of the page you opened.",
     "Opening another page downloads its piece once; the header stays and the page area shows a loading panel meanwhile.",
     "Coming back to a page downloads nothing: its piece is already there.",
     "On Orders, Customers and Reports, a details panel, the account insights and the forecast are pieces of their own, fetched when first used.",

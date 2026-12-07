@@ -274,8 +274,9 @@ What to check:
     requested yet (each is fetched once per page load); a second visit
     requests nothing new; a deep link requests the main .wasm, the chunks of
     the page it opens and its piece. An application whose pieces share
-    nothing has an empty chunk, which is never requested. The parts split by hand (with the lower-level
-    forms of CODE SPLITTING) request their pieces when they are first used;
+    nothing has an empty chunk, which is never requested. The parts split
+    by hand (with the lower-level forms of CODE SPLITTING) request their
+    pieces when they are first used;
   - in sales, the formatting self-check (src/selfcheck.rs): the footer's
     element with id="format-check" has data-failed="0" on every page, and on
     the Diagnostics page (/sales/diagnostics, also opened directly as a deep
@@ -330,8 +331,8 @@ CHECKING THAT A BUILD IS REPRODUCIBLE
 =====================================
 An unchanged application must keep its file names (they carry a hash of the
 content) so that a returning visitor's browser reuses what it has; sales,
-which is split, is the case that broke before (see REPRODUCIBLE APPLICATION
-BUILDS in the root maintainer file). After a change to the platform's tools:
+which is split, is the case to check (see REPRODUCIBLE APPLICATION BUILDS in
+the root maintainer file). After a change to the platform's tools:
 
   1. Delete each frontend's target/ and the generated files (platform/,
      .cargo/, src/generated/, assets/generated/) and the backend's
@@ -345,8 +346,8 @@ BUILDS in the root maintainer file). After a change to the platform's tools:
      and build: only that page's piece, the loader (__wasm_split-dxh...js),
      the main script (splitter-sales-dxh...js), their compressed copies and
      index.html may change. (A change of length renames most of the pieces
-     and the main .wasm: upstream names the split points from their position
-     in the source.)
+     and the main .wasm: the wasm-split macro of the platform's Dioxus names
+     each split point from its position in the compiled source.)
 
 Build in the same folder each time: a copy of the sample in another folder
 gives other names (the compiled code carries absolute paths). Tailwind does

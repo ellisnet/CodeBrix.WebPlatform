@@ -1,5 +1,5 @@
 //! The code split off BY HAND, beside the per-route pieces the router makes. Each of the three
-//! lower-level ways Dioxus 0.7 offers is used once, in a module of its own:
+//! lower-level ways Dioxus offers is used once, in a module of its own:
 //!
 //! - `order_details`: `wasm_split::lazy_loader!` and a `LazyLoader` static, for a panel loaded
 //!   on demand (`.load().await`, then `.call(..)`);

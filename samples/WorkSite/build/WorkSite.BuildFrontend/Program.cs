@@ -27,8 +27,9 @@ public static class Program
                          and write the platform's shared crate, crates and cargo configuration into
                          the frontend (after this, plain cargo works there, offline)
           serve          dx serve with hot reload, for frontend development
-          check          report whether everything needed is installed, and where dx, wasm-bindgen
-                         and wasm-opt come from (installs nothing)
+          check          report whether everything needed is installed, and where dx, wasm-bindgen,
+                         Tailwind, wasm-opt and the libgit2 library dx needs come from (installs
+                         nothing)
 
         Set-up:
           env            create .env with random secrets, if it does not exist

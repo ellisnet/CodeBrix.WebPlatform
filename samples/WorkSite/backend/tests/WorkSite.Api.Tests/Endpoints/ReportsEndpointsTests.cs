@@ -76,8 +76,7 @@ public class ReportsEndpointsTests : IClassFixture<ApiFactory>
         //Arrange
         using var client = _factory.CreateApiClient();
         await TestUsers.RegisterAsync(client);
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var first = new DateOnly(today.Year, today.Month, 1);
+        var first = new DateOnly(TestClock.Today.Year, TestClock.Today.Month, 1);
 
         //Act
         var body = await ApiClient.JsonAsync(await client.GetAsync("/api/reports/summary"));
@@ -129,6 +128,21 @@ public class ReportsEndpointsTests : IClassFixture<ApiFactory>
         lines[2].Should().Be("2026-11-02,Report Co,Report work,2.00,No,150.00,,'=SUM(A1)");
         lines[3].Should().Be("2026-11-09,Report Co,Report work,0.50,Yes,150.00,75.00,\"Said \"\"hello\"\"\"");
         lines[4].Should().Be("");
+    }
+
+    [Fact]
+    public async Task export_answers_no_store_so_one_users_records_are_never_cached()
+    {
+        //Arrange
+        using var client = _factory.CreateApiClient();
+        await SampleAsync(client);
+
+        //Act
+        var response = await client.GetAsync("/api/reports/export.csv?from=2026-10-01&to=2026-11-30");
+
+        //Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.CacheControl.ToString().Should().Be("no-store");
     }
 
     [Fact]

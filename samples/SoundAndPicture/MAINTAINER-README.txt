@@ -184,7 +184,7 @@ wasm32-unknown-unknown` works in frontend/); `serve` runs dx serve. After a
 `build`, build the backend again before starting it with --no-build: the
 backend's output folder carries a copy of frontend-built/.
 
-Open the site in a browser with WebGPU (Chrome on this laptop). Click once (or
+Open the site in a browser with WebGPU (Chrome, for example). Click once (or
 press "Start the sound") to start the sound.
 
 
@@ -256,8 +256,8 @@ crossed); pause, seek and speed on frame time; canvases added early and late
 draw; no errors.
 
 A RUN WITHOUT A SCREEN: headless Chrome with real WebGPU needs
-`--enable-unsafe-webgpu --enable-features=Vulkan --use-angle=vulkan` on this
-kind of Linux machine (without --use-angle=vulkan the GPU process cannot make
+`--enable-unsafe-webgpu --enable-features=Vulkan --use-angle=vulkan` on
+Linux (without --use-angle=vulkan the GPU process cannot make
 the WebGPU canvas's swap chain headless and the device is destroyed at once:
 the self-test then reports a lost device), plus
 `--autoplay-policy=no-user-gesture-required` for the run with sound starting

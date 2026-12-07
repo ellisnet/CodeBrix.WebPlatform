@@ -15,7 +15,7 @@ dioxus ={ version = "=0.7.10", default-features = false, features = ["minimal", 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Already part of the Dioxus dependency tree. Named here to switch on the browser bindings this
-# application and dioxus-web's router history need (dioxus-web 0.7.10 uses `Location` without
+# application and dioxus-web's router history need (the platform's dioxus-web uses `Location` without
 # enabling it unless its `devtools` feature is on). The shared crate switches on what its own
 # code (the SignalR client among it) needs.
 web-sys = { version = "0.3", features = [

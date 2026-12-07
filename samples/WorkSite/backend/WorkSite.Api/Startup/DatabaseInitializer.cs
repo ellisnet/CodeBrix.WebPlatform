@@ -52,7 +52,7 @@ public static class DatabaseInitializer
         {
             Username = settings.Demo.Username,
             PasswordHash = hasher.HashPassword(null, settings.Demo.Password),
-            Today = DateOnly.FromDateTime(DateTime.UtcNow),
+            Today = DateOnly.FromDateTime(services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime),
         }, cancellationToken);
 
         if (seed.Created)

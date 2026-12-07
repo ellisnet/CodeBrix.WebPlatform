@@ -10,7 +10,10 @@ using WorkSite.DataAccess.Schema;
 
 namespace WorkSite.Api.Controllers;
 
-/// <summary>Liveness check for load balancers and Docker health checks.</summary>
+/// <summary>
+/// Health check: whether the database answers, and its schema version. The build program's <c>run</c> waits on it before
+/// it prints the site's address.
+/// </summary>
 [ApiController]
 [AllowAnonymous]
 [Route("api/health")]

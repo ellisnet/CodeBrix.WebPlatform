@@ -1,5 +1,6 @@
 //! Small helpers on the browser (Rust only, through web-sys and js-sys): the clock, timers and animation frames to
-//! wait on, the page's address, the console and the title.
+//! wait on, the page's address, the console and the title. Reading a query string and setting the title are the
+//! platform's shared crate's (`codebrix_webplatform::query`, `codebrix_webplatform::browser`).
 
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
@@ -52,15 +53,12 @@ pub fn start_path() -> String {
     START.with(|s| s.get().map(|(path, _)| path.clone()).unwrap_or_default())
 }
 
-/// The value of `name` in the page's query string at start-up ("" for a name given without a value); None when it
-/// is absent.
+/// The value of `name` in the page's query string at start-up, decoded ("" for a name given without a value); None
+/// when it is absent.
 pub fn query_value(name: &str) -> Option<String> {
     keep_start_address();
     let search = START.with(|s| s.get().map(|(_, query)| query.clone()).unwrap_or_default());
-    search.trim_start_matches('?').split('&').find_map(|pair| {
-        let mut parts = pair.splitn(2, '=');
-        (parts.next() == Some(name)).then(|| parts.next().unwrap_or("").to_string())
-    })
+    codebrix_webplatform::query::value(&search, name)
 }
 
 /// True when the query string names `name`.
@@ -80,7 +78,5 @@ pub fn console_error(text: &str) {
 
 /// Sets the page's title (the browser's debugging endpoint reports it).
 pub fn set_title(text: &str) {
-    if let Some(document) = window().document() {
-        document.set_title(text);
-    }
+    codebrix_webplatform::browser::set_title(text);
 }

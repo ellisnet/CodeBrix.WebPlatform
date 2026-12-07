@@ -93,7 +93,8 @@ public static class Program
     /// <summary>
     /// The sample's frontend applications. The first has no name, so it is served at the site
     /// root; "sales" and "admin" are served below their names. "sales" is built with bundle
-    /// splitting and "admin" is not.
+    /// splitting and "admin" is not. Every application's Cargo.toml declares the <c>devtools</c>
+    /// feature, which <c>serve</c> switches on for hot reload.
     /// </summary>
     /// <param name="root">The sample's folder.</param>
     /// <param name="output">Where progress is written.</param>
@@ -104,6 +105,7 @@ public static class Program
         {
             BackendProjectPath = BackendProject(root),
             CrateMode = CrateMode.PlatformCratesOnly,
+            ServeFeatures = { "devtools" },
             Output = output,
         };
         options.Applications.Add(new FrontendApplicationOptions { FrontendDirectory = Path.Combine(root, "frontends", "home") });

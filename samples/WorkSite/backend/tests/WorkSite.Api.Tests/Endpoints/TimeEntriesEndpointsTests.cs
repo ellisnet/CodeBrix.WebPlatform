@@ -91,7 +91,7 @@ public class TimeEntriesEndpointsTests : IClassFixture<ApiFactory>
         using var client = _factory.CreateApiClient();
         await TestUsers.RegisterAsync(client);
         var projectId = await TestUsers.CreateProjectAsync(client, await TestUsers.CreateClientAsync(client));
-        var tomorrow = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var tomorrow = TestClock.Today.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         //Act
         var response = await client.PostAsync("/api/time-entries", new { projectId, workDate = tomorrow, hours = 24m });
@@ -107,7 +107,7 @@ public class TimeEntriesEndpointsTests : IClassFixture<ApiFactory>
         using var client = _factory.CreateApiClient();
         await TestUsers.RegisterAsync(client);
         var projectId = await TestUsers.CreateProjectAsync(client, await TestUsers.CreateClientAsync(client));
-        var later = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var later = TestClock.Today.AddDays(2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         //Act
         var future = await client.PostAsync("/api/time-entries",

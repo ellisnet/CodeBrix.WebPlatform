@@ -187,6 +187,9 @@ https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/samples/ApplicationSp
 Pictures (the CodeBrix.WebPlatform.WebGpu packages) and sound (the CodeBrix.WebPlatform.Audio package) on one shared timeline - a visualizer, sounds at named points of the canvas clock, positional sound following the camera, and a self-test of how the two meet - are in the `samples/SoundAndPicture` folder:
 https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/samples/SoundAndPicture
 
+Blueprints - how-to recipes drawn from the sample applications in this repository, with patterns for techniques they do not show, one file per topic, each with the code and the file it came from - start at `BLUEPRINTS-Index.md` in the repository:
+https://github.com/ellisnet/CodeBrix.WebPlatform/blob/main/BLUEPRINTS-Index.md
+
 ## License
 
 CodeBrix.WebPlatform is licensed under the Apache License 2.0 - see the

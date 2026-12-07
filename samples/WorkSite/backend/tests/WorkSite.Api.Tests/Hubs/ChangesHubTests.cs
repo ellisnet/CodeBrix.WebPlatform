@@ -52,7 +52,7 @@ public class ChangesHubTests : IClassFixture<ApiFactory>
         //Act
         var projectId = await TestUsers.CreateProjectAsync(client, clientId);
         var project = await connection.NextAsync("Changed", TimeSpan.FromSeconds(5));
-        var entryId = await TestUsers.CreateEntryAsync(client, projectId, DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd"), 1m);
+        var entryId = await TestUsers.CreateEntryAsync(client, projectId, TestClock.Today.ToString("yyyy-MM-dd"), 1m);
         var entry = await connection.NextAsync("Changed", TimeSpan.FromSeconds(5));
 
         //Assert

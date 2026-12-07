@@ -74,7 +74,7 @@ public class DashboardEndpointsTests : IClassFixture<ApiFactory>
 
         //Assert
         body.GetProperty("dailyHours")[13].GetProperty("date").GetString()
-            .Should().Be(DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            .Should().Be(TestClock.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
     }
 
     [Fact]

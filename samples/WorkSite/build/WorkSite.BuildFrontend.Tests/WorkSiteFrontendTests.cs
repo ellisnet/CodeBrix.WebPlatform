@@ -231,7 +231,8 @@ public class WorkSiteFrontendTests
         File.Exists(Path.Combine(options.SharedCrateDirectory, "src", "lib.rs")).Should().BeTrue();
         File.Exists(Path.Combine(options.SharedCrateDirectory, "src", "signalr", "mod.rs")).Should().BeTrue();
         first.VendorChanged.Should().BeTrue();
-        Directory.Exists(Path.Combine(options.VendorDirectory, "dioxus-0.7.10")).Should().BeTrue();
+        Directory.EnumerateDirectories(options.VendorDirectory).Select(Path.GetFileName).Should()
+            .Contain(name => name.StartsWith("dioxus-", StringComparison.Ordinal) && char.IsDigit(name["dioxus-".Length]), "the platform's crates include dioxus, whatever its version");
         File.ReadAllText(options.CargoConfigurationFile).Should().Contain("directory = \"platform/vendor\"");
     }
 }

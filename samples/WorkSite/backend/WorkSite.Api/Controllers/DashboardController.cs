@@ -16,12 +16,15 @@ namespace WorkSite.Api.Controllers;
 public sealed class DashboardController : WorkSiteControllerBase
 {
     private readonly IDashboardRepository _dashboard;
+    private readonly TimeProvider _time;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="dashboard">Computes the figures.</param>
-    public DashboardController(IDashboardRepository dashboard)
+    /// <param name="time">The clock the server's UTC date is read from.</param>
+    public DashboardController(IDashboardRepository dashboard, TimeProvider time)
     {
         _dashboard = dashboard;
+        _time = time;
     }
 
     /// <summary>The dashboard as seen on <paramref name="today"/>.</summary>
@@ -31,5 +34,5 @@ public sealed class DashboardController : WorkSiteControllerBase
     [HttpGet]
     [ProducesResponseType(typeof(Dashboard), StatusCodes.Status200OK)]
     public async Task<IActionResult> Get([FromQuery] DateOnly? today, CancellationToken cancellationToken)
-        => Ok(await _dashboard.GetAsync(CurrentUserId, today ?? DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken));
+        => Ok(await _dashboard.GetAsync(CurrentUserId, today ?? DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime), cancellationToken));
 }

@@ -125,7 +125,8 @@ public sealed class Builder
 
     /// <summary>
     /// <c>serve</c>: runs <c>dx serve</c> with hot reload for frontend development. The REST
-    /// calls need a backend; the frontend's Dioxus.toml can proxy <c>/api</c> to the containers.
+    /// calls and the hubs need a backend; the frontend's Dioxus.toml sets no proxy for
+    /// <c>/api</c>, so under <c>serve</c> they fail.
     /// </summary>
     /// <param name="cancellationToken">Stops dx.</param>
     /// <returns>dx's exit code.</returns>

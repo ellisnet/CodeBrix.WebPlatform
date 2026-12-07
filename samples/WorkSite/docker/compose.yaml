@@ -1,6 +1,7 @@
 # The two containers of the WorkSite demo. Start and stop them with
 # `WorkSite.BuildFrontend run` and `WorkSite.BuildFrontend stop` (samples/WorkSite/build), which also build
-# what the web container needs; plain `docker compose` works too once that has been done.
+# what the web container needs. Once that has been done, plain Docker Compose works too, from samples/WorkSite and
+# naming both files: `docker compose --file docker/compose.yaml --env-file .env up --build --detach`.
 # Every value marked ${...} comes from samples/WorkSite/.env (see .env.example).
 name: worksite
 

@@ -88,7 +88,7 @@ impl Site {
         (site, problem)
     }
 
-    /// The frame loop: every animation frame, the engine's update, its events, then the pages. Runs for as long as
+    /// The frame loop: every animation frame, the engine's tick, its events, then the pages. Runs for as long as
     /// the application does.
     pub async fn run_frames(self) {
         let mut site = self;
@@ -96,7 +96,7 @@ impl Site {
             let timestamp = web::next_frame().await;
             selftest::note_frame(timestamp);
             if let Some(engine) = site.engine.as_ref() {
-                engine.update(timestamp);
+                engine.tick(timestamp);
                 let events = engine.take_events();
                 if !events.is_empty() {
                     let now = engine.now();

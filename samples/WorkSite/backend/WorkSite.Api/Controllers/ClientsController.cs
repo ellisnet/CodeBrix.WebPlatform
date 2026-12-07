@@ -31,7 +31,7 @@ public sealed class ClientsController : WorkSiteControllerBase
 
     /// <summary>Creates the controller.</summary>
     /// <param name="clients">The client store.</param>
-    /// <param name="changes">Tells the user\'s other tabs about a change.</param>
+    /// <param name="changes">Tells the user's other tabs about a change.</param>
     public ClientsController(IClientRepository clients, ChangeNotifier changes)
     {
         _clients = clients;

@@ -29,8 +29,8 @@ CodeBrix.WebPlatform.FrontendBuilder and the host-tools package for the
 machine it runs on. There is no contract document: the backend's
 controllers and hubs are the contract.
 
-The sample holds APPLICATION CODE ONLY. The owner's split: HOW to talk to a
-backend is the platform's (the shared crate: the one set-up call, the REST
+The sample holds APPLICATION CODE ONLY. HOW to talk to a backend is the
+platform's (the shared crate: the one set-up call, the REST
 transport, the error type, the SignalR client, the browser helpers); the
 DESCRIPTION of the backend is generated on every build (its endpoints, hubs,
 contract types, request marker and session-refresh path); only WHAT WORKSITE
@@ -64,8 +64,8 @@ maintainer file and hold here too.
   - NO SHELL SCRIPTS. Build and run steps are .NET programs so that they work
     the same on Windows, macOS and Linux.
 
-The repository's licence gate does NOT check the sample (the owner's ruling:
-an application's code and crates are its own). The sample vendors nothing:
+The repository's licence gate does NOT check the sample (an application's
+code and crates are its own). The sample vendors nothing:
 its crates are the platform's, materialized into the frontend at build time.
 
 
@@ -197,9 +197,10 @@ options, so the generated hub code calls the shared crate's SignalR client
 
 THE HUBS
 ========
-Nine SignalR hubs make WorkSite the test-bed for the platform's SignalR
-handling. Between them they use every feature the mapper and the Rust client
-support. Where the data is made up, the pages say so. The client is the
+WorkSite's SignalR hubs make it the test-bed for the platform's SignalR
+handling. Between them they use most of what the mapper and the Rust client
+support (every message a hub sends has exactly one argument). Where the data
+is made up, the pages say so. The client is the
 shared crate's (codebrix_webplatform::signalr); frontend/src/live holds only
 what WorkSite does with the hubs. Its handlers write signals, global ones
 included, directly: the client runs them inside the Dioxus runtime. main.rs
@@ -267,10 +268,10 @@ From samples/WorkSite:
     dotnet run --project build/WorkSite.BuildFrontend -- run
     dotnet run --project build/WorkSite.BuildFrontend -- stop
 
-`check` reports each prerequisite and where dx, wasm-bindgen, wasm-opt and
-the libgit2 library dx needs to start come from (the packages); it starts dx
-once to prove it starts. `run` creates .env with random secrets if it is
-missing, exports the development certificate for the web container if that
+`check` reports each prerequisite and where dx, wasm-bindgen, Tailwind,
+wasm-opt and the libgit2 library dx needs to start come from (the packages);
+it starts dx once to prove it starts. `run` creates .env with random secrets
+if it is missing, exports the development certificate for the web container if that
 has not been done, checks the prerequisites, materializes the frontend
 (builds the backend, generates the frontend's client code from it, writes
 the platform's shared crate and crates and the cargo configuration), builds
@@ -284,8 +285,9 @@ yourself.
 
 Other commands: `generate` (materialize only: after it, plain cargo works in
 frontend/, offline, on a fresh clone too), `build` (generate + checks +
-frontend), `serve` (dx serve with hot reload), `env`, `cert`. `--help` lists
-them.
+frontend), `serve` (dx serve with hot reload; frontend/Dioxus.toml sets no
+proxy for /api, so the REST calls and the hubs fail under it), `env`, `cert`.
+`--help` lists them.
 
 The demo account's password is in samples/WorkSite/.env
 (WORKSITE_DEMO_PASSWORD). Demo data is created once, when the database is
@@ -313,6 +315,13 @@ The backend alone builds and tests with plain dotnet:
 
 The backend tests start a throw-away PostgreSQL container through
 CodeBrix.Docker and fail (they do not skip) when Docker is not available.
+The backend reads "now" from the TimeProvider it registers (the controllers'
+"today", the hubs, the demo seed). The API tests' factories put a TestClock
+in its place (tests/WorkSite.Api.Tests/Infrastructure/TestClock.cs): it starts
+at midday UTC on a fixed date and runs at the wall clock's pace, so a test
+names dates from TestClock.Today and gets exactly the server's answer, even in
+a run that crosses midnight. Sign-in stays on the wall clock: access tokens,
+refresh sessions and cookie expiry are checked against it.
 The frontend's own unit tests run with `cargo test --offline` in frontend/,
 after `generate` has run once. Those for live/ drive the generated hub types
 against the platform's fake hub (codebrix_webplatform::signalr::testing::
@@ -337,6 +346,10 @@ The site's text is set in Roboto, the variable font (every weight from 100 to
 the owner's CodeBrix.Platform.Fonts.Roboto repository
 (src/CodeBrix.Platform.Fonts.Roboto/Fonts/Roboto.ttf and OFL.txt there);
 never take them from anywhere else, and never "correct" the licence text.
+WorkSite is an application, so the font is its own choice and its own to
+carry: the font file and its licence file sit in the sample, and the
+sample's THIRD-PARTY-NOTICES.txt names them. No package of this repository
+carries a font.
 
   - A FIXED ADDRESS. frontend/src/main.rs declares the folder as a folder
     asset, `#[used] static FONTS: Asset = asset!("/assets/fonts",
@@ -453,8 +466,8 @@ The release build of the frontend is shrunk by wasm-opt. NOTHING IS INSTALLED
 FOR THAT: the program comes from the CodeBrix.WebPlatform.WasmShrink package,
 which the platform's FrontendBuilder library depends on; everything about it
 is the platform library's behaviour (see the root AGENT-README.txt,
-SHRINKING). WorkSite only chooses how hard wasm-opt works ([web.wasm_opt] in
-frontend/Dioxus.toml; level "z", the smallest file, when nothing is set). The
+SHRINKING). WorkSite leaves wasm-opt's level at dx's default (level "z", the
+smallest file); [web.wasm_opt] in frontend/Dioxus.toml would change it. The
 platform's Shrink option can also leave a release build unshrunk (dx then
 skips wasm-opt); WorkSite does not use it.
 
