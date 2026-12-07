@@ -269,6 +269,7 @@ dependencies = [
 name = "codebrix-webplatform"
 version = "1.0.0"
 dependencies = [
+ "codebrix-webplatform-types",
  "dioxus",
  "futures-core",
  "js-sys",
@@ -278,6 +279,13 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "codebrix-webplatform-types"
+version = "1.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
