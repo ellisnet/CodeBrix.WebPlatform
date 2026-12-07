@@ -1,4 +1,4 @@
-//! `/about`: what the application demonstrates and how it is built.
+//! `/about`: what the application demonstrates and how it is built (on CodeBrix.WebPlatform).
 
 use dioxus::prelude::*;
 
@@ -16,7 +16,9 @@ pub fn About() -> Element {
                     "How WorkSite is built"
                 }
                 p { class: "mt-5 text-lg leading-8 text-slate-600",
-                    "WorkSite is a working application made to demonstrate a web stack: a .NET REST backend with PostgreSQL behind it, and a browser frontend written in Rust, compiled to WebAssembly and styled with Tailwind CSS."
+                    "WorkSite is a "
+                    span { class: "font-semibold text-slate-900", "CodeBrix.WebPlatform" }
+                    " application: a working application made to demonstrate the platform's web stack, a .NET REST backend (here with PostgreSQL behind it) and a browser frontend written in Rust, compiled to WebAssembly and styled with Tailwind CSS."
                 }
             }
         }
@@ -41,6 +43,25 @@ pub fn About() -> Element {
                     icon: IconName::Palette,
                     title: "Tailwind CSS",
                     text: "Every style is a Tailwind utility class. The stylesheet is generated at build time from the classes the Rust source uses, so it holds nothing unused.",
+                }
+            }
+
+            section { class: "rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8",
+                h2 { class: "text-xl font-semibold text-slate-900", "Built on CodeBrix.WebPlatform" }
+                div { class: "mt-4 space-y-4 text-sm leading-6 text-slate-600",
+                    p {
+                        "CodeBrix.WebPlatform brings the .NET backend, Rust, Dioxus, WebAssembly and Tailwind CSS together into one application. WorkSite uses it as any application does, through the platform's published NuGet packages, and takes from it:"
+                    }
+                    ul { class: "space-y-3",
+                        Point { text: "The backend's plumbing, in one services call and one pipeline call: serving the frontend's files, one error format for every error answer, the checks against cross-site requests and the security headers." }
+                        Point { text: "The frontend's client code for the REST API and the SignalR hubs, generated from the backend's own controllers and hubs on every build, so there is no contract to keep in step by hand." }
+                        Point { text: "A shared Rust crate that every platform frontend compiles in: the REST transport with session renewal, the SignalR client, the error type and the browser helpers." }
+                        Point { text: "Dioxus and the other Rust crates the frontend is made from, carried by the platform's packages, so the frontend builds offline." }
+                        Point { text: "The build itself: the Dioxus build tool, the standalone Tailwind CSS program and the WebAssembly shrinker all come in the platform's packages, so nothing needs installing for the build beyond .NET and Rust." }
+                    }
+                    p {
+                        "The rest is WorkSite's own: its pages and components, its REST controllers and hubs, its accounts and sessions, and the PostgreSQL database behind them."
+                    }
                 }
             }
 
