@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "CodeBrix.WebPlatform.FrontendBuilder.Tests.SampleSite": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:53202;http://localhost:53204"
+    }
+  }
+}

@@ -80,7 +80,7 @@
 
   <ItemGroup>
     <PackageReference Include="CodeBrix.Templating.BsdLicenseForever" Version="1.0.340.493" />
-    <PackageReference Include="System.Reflection.MetadataLoadContext" Version="11.0.0" />
+    <PackageReference Include="System.Reflection.MetadataLoadContext" Version="10.0.16" />
   </ItemGroup>
 
   <!-- The built-in templates the Rust client code is written from. -->
