@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.Core.Routes;
 using CodeBrix.WebPlatform.FrontendBuilder.Applications;
 using CodeBrix.WebPlatform.FrontendBuilder.Internal;
 using CodeBrix.WebPlatform.FrontendBuilder.Tests.Helpers;
@@ -49,6 +51,28 @@ public class BuiltFrontendWriterTests
         File.Exists(folder.Combine("backend/frontend-built/admin/assets/admin-123.wasm")).Should().BeTrue();
         File.ReadAllText(folder.Combine("backend/frontend-built/codebrix-frontends.toml")).Should().Be(FrontendManifestWriter.Create(ThreeApplications));
         File.ReadAllText(folder.Combine("backend/frontend-built/.gitignore")).Should().Be(BuildOutputFolder.IgnoreFileText);
+    }
+
+    [Theory]
+    [InlineData("app", "_codebrix-prerendered/page.html", "The site of the root application has an entry named '_codebrix-prerendered'*Rename the entry*")]
+    [InlineData("sales", "_CodeBrix-Prerendered", "The site of the application 'sales' has an entry named '_CodeBrix-Prerendered'*Rename the entry*")]
+    public void Write_and_WriteOne_refuse_a_site_that_has_something_where_the_prerendered_pages_go(string name, string entry, string message)
+    {
+        //Arrange
+        using var folder = new TempFolder();
+        var sites = AllThree(folder);
+        folder.Write($"sites/{name}-123/{entry}", "mine");
+        folder.Write("built/kept.txt", "kept");
+        var (application, site) = Array.Find(sites, s => s.Item1.Name == name);
+
+        //Act
+        Action all = () => BuiltFrontendWriter.Write(folder.Combine("built"), sites);
+        Action one = () => BuiltFrontendWriter.WriteOne(folder.Combine("built"), ThreeApplications, application, site);
+
+        //Assert
+        all.Should().Throw<FrontendBuildException>().WithMessage(message);
+        one.Should().Throw<FrontendBuildException>().WithMessage(message);
+        Directory.GetFileSystemEntries(folder.Combine("built")).Should().HaveCount(1, "nothing is removed before the check");
     }
 
     [Fact]
@@ -131,6 +155,23 @@ public class BuiltFrontendWriterTests
     }
 
     [Fact]
+    public void WriteOne_of_the_root_application_leaves_the_files_it_is_told_to_keep()
+    {
+        //Arrange
+        using var folder = new TempFolder();
+        var built = folder.Combine("frontend-built");
+        BuiltFrontendWriter.Write(built, AllThree(folder));
+        folder.Write("frontend-built/sitemap-sales.xml", "kept");
+        folder.Write("frontend-built/sitemap-app.xml", "not kept");
+
+        //Act
+        BuiltFrontendWriter.WriteOne(built, ThreeApplications, FrontendApplication.Default, Site(folder, "app", "456"), new[] { "sitemap-sales.xml" });
+
+        //Assert
+        Directory.GetFiles(built, "sitemap*").Should().Equal(folder.Combine("frontend-built/sitemap-sales.xml"));
+    }
+
+    [Fact]
     public void WriteOne_replaces_the_root_applications_entries_and_leaves_the_named_folders()
     {
         //Arrange
@@ -183,5 +224,29 @@ public class BuiltFrontendWriterTests
         //Assert
         act.Should().Throw<FrontendBuildException>().WithMessage("*entry named 'admin'*");
         Directory.Exists(folder.Combine("frontend-built")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Write_and_WriteOne_record_the_route_tables_they_are_given_and_no_others()
+    {
+        //Arrange
+        using var folder = new TempFolder();
+        var built = folder.Combine("backend/frontend-built");
+        var manifest = folder.Combine("backend/frontend-built/codebrix-frontends.toml");
+        var tables = new Dictionary<string, FrontendRouteTable> { ["sales"] = new(new[] { new FrontendRouteDeclaration { Text = "/orders" } }) };
+        var recorded = new FrontendApplicationSet(ThreeApplications, tables);
+
+        //Act
+        BuiltFrontendWriter.Write(built, AllThree(folder), tables);
+        var full = File.ReadAllText(manifest);
+        BuiltFrontendWriter.WriteOne(built, recorded, FrontendApplication.Named("admin"), Site(folder, "admin", "456"));
+        var one = File.ReadAllText(manifest);
+        BuiltFrontendWriter.WriteOne(built, ThreeApplications, FrontendApplication.Named("admin"), Site(folder, "admin", "789"));
+        var without = File.ReadAllText(manifest);
+
+        //Assert
+        full.Should().Be(FrontendManifestWriter.Create(recorded)).And.Contain("text = \"/orders\"");
+        one.Should().Be(full);
+        without.Should().Be(FrontendManifestWriter.Create(ThreeApplications));
     }
 }

@@ -6,13 +6,15 @@ using System.Linq;
 using CodeBrix.TomlParse;
 using CodeBrix.TomlParse.Model;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.Core.Routes;
 
 namespace CodeBrix.WebPlatform.Backend.Applications;
 
 /// <summary>
 /// Reads the frontend manifest (<see cref="FrontendManifest.FileName"/>), the file the frontend
 /// build writes into the built frontend's folder (<c>frontend-built/</c> in the backend's content
-/// root, <see cref="BuiltFrontend.FolderName"/>) to say which frontend applications it built there. The reader
+/// root, <see cref="BuiltFrontend.FolderName"/>) to say which frontend applications it built there, with
+/// the route tables it recorded (<see cref="FrontendApplicationSet.GetRouteTable(FrontendApplication)"/>). The reader
 /// is strict: the file is build output, so anything in it that the frontend build of this
 /// release would not have written makes it refuse the file with a
 /// <see cref="FrontendManifestException"/>.
@@ -27,6 +29,13 @@ public static class FrontendManifestReader
     private static readonly string[] ApplicationKeys =
     {
         FrontendManifest.NameKey, FrontendManifest.DefaultKey, FrontendManifest.FolderKey,
+        FrontendManifest.SignedInAreasKey, FrontendManifest.PreRenderOffAreasKey, FrontendManifest.RouteTable,
+    };
+
+    private static readonly string[] RouteKeys =
+    {
+        FrontendManifest.RouteTextKey, FrontendManifest.RouteNameKey, FrontendManifest.RouteMarkingKey,
+        FrontendManifest.RoutePreRenderOffKey, FrontendManifest.RouteRedirectKey,
     };
 
     /// <summary>The manifest's path in a built frontend's folder.</summary>
@@ -44,7 +53,8 @@ public static class FrontendManifestReader
     /// error: it means that no frontend has been built there yet, and the answer is null.
     /// </summary>
     /// <param name="builtFrontendDirectory">The built frontend's folder (<c>frontend-built/</c>).</param>
-    /// <returns>The applications the manifest names, or null when there is no manifest.</returns>
+    /// <returns>The applications the manifest names, with their recorded route tables, or null
+    /// when there is no manifest.</returns>
     /// <exception cref="ArgumentException"><paramref name="builtFrontendDirectory"/> is null or blank.</exception>
     /// <exception cref="FrontendManifestException">The file cannot be read, or is not a manifest
     /// the frontend build of this release writes.</exception>
@@ -72,7 +82,7 @@ public static class FrontendManifestReader
     /// <summary>Reads the text of a manifest.</summary>
     /// <param name="text">The file's content.</param>
     /// <param name="sourceName">The file's path or name, for the message of a refusal.</param>
-    /// <returns>The applications the manifest names.</returns>
+    /// <returns>The applications the manifest names, with their recorded route tables.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="text"/> is null.</exception>
     /// <exception cref="FrontendManifestException">The text is not a manifest the frontend build
     /// of this release writes; the message says what is wrong.</exception>
@@ -111,14 +121,21 @@ public static class FrontendManifestReader
         }
 
         var applications = new List<FrontendApplication>();
+        var routeTables = new Dictionary<string, FrontendRouteTable>(StringComparer.Ordinal);
         for (var i = 0; i < tables.Count; i++)
         {
-            applications.Add(ReadApplication(name, tables[i], i + 1));
+            var application = ReadApplication(name, tables[i], i + 1);
+            applications.Add(application);
+            var routeTable = ReadRouteTable(name, tables[i], application);
+            if (routeTable != null)
+            {
+                routeTables[application.Name] = routeTable;
+            }
         }
 
         try
         {
-            return new FrontendApplicationSet(applications);
+            return new FrontendApplicationSet(applications, routeTables);
         }
         catch (ArgumentException e)
         {
@@ -194,6 +211,84 @@ public static class FrontendManifestReader
 
         return application;
     }
+
+    /// <summary>Reads the route table recorded for an application: null when there is none.</summary>
+    private static FrontendRouteTable ReadRouteTable(string name, TomlTable table, FrontendApplication application)
+    {
+        var where = $"the route table of the application '{application.Name}'";
+        var signedIn = ReadAreas(name, table, FrontendManifest.SignedInAreasKey, where);
+        var preRenderOff = ReadAreas(name, table, FrontendManifest.PreRenderOffAreasKey, where);
+        if (!table.TryGetValue(FrontendManifest.RouteTable, out var value))
+        {
+            if (signedIn != null || preRenderOff != null)
+            {
+                throw new FrontendManifestException(name, $"{where} has areas but no route.");
+            }
+
+            return null;
+        }
+
+        if (value is not TomlTableArray routes)
+        {
+            throw new FrontendManifestException(name, $"'{FrontendManifest.RouteTable}' in {where} must be an array of tables ([[{FrontendManifest.ApplicationTable}.{FrontendManifest.RouteTable}]]), not {Describe(value)}.");
+        }
+
+        var declarations = new List<FrontendRouteDeclaration>();
+        for (var i = 0; i < routes.Count; i++)
+        {
+            var route = routes[i];
+            var here = $"route {i + 1} of {where}";
+            RefuseUnknownKeys(name, route.Keys, RouteKeys, "in " + here);
+            declarations.Add(new FrontendRouteDeclaration
+            {
+                Text = Required<string>(name, route, FrontendManifest.RouteTextKey, here, "a string"),
+                Name = Optional<string>(name, route, FrontendManifest.RouteNameKey, here, "a string"),
+                Marking = ReadMarking(name, route, here),
+                PreRenderOff = Optional<bool>(name, route, FrontendManifest.RoutePreRenderOffKey, here, "true or false"),
+                IsRedirect = Optional<bool>(name, route, FrontendManifest.RouteRedirectKey, here, "true or false"),
+            });
+        }
+
+        try
+        {
+            return new FrontendRouteTable(declarations, signedIn, preRenderOff);
+        }
+        catch (ArgumentException e)
+        {
+            throw new FrontendManifestException(name, $"{where} is not one the frontend build writes. {StripParameterName(e)}", e);
+        }
+    }
+
+    private static string[] ReadAreas(string name, TomlTable table, string key, string where)
+    {
+        if (!table.TryGetValue(key, out var value))
+        {
+            return null;
+        }
+
+        if (value is not TomlArray array || array.Any(a => a is not string))
+        {
+            throw new FrontendManifestException(name, $"'{key}' in {where} must be an array of strings, not {Describe(value)}.");
+        }
+
+        return array.Cast<string>().ToArray();
+    }
+
+    private static FrontendRouteMarking ReadMarking(string name, TomlTable route, string where)
+    {
+        var marking = Optional<string>(name, route, FrontendManifest.RouteMarkingKey, where, "a string");
+        return marking switch
+        {
+            null => FrontendRouteMarking.None,
+            FrontendManifest.IncludeMarking => FrontendRouteMarking.Include,
+            FrontendManifest.LeaveOutMarking => FrontendRouteMarking.LeaveOut,
+            FrontendManifest.DisallowMarking => FrontendRouteMarking.Disallow,
+            _ => throw new FrontendManifestException(name, $"'{FrontendManifest.RouteMarkingKey}' in {where} is \"{marking}\", which is no marking of this release."),
+        };
+    }
+
+    private static T Optional<T>(string name, TomlTable table, string key, string where, string expected)
+        => table.ContainsKey(key) ? Required<T>(name, table, key, where, expected) : default;
 
     private static T Required<T>(string name, TomlTable table, string key, string where, string expected)
     {

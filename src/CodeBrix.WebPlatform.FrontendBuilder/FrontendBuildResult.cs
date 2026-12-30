@@ -70,10 +70,25 @@ public sealed class FrontendBuildResult
     public FrontendCompressionResult Compression { get; internal set; }
 
     /// <summary>
-    /// The warnings the Rust compiler gave while dx built this application, each as its whole
-    /// text (the warning, the source lines it points at and its notes, without colour codes), in
-    /// the order dx reported them; empty when there were none. They are also written to
-    /// <see cref="PlatformFrontendOptions.Output"/>.
+    /// What the build did about <c>robots.txt</c> and the sitemap, which belong to the whole site:
+    /// the same object in the result of every application. <c>null</c> when no backend project
+    /// folder was given.
+    /// </summary>
+    public FrontendSiteFiles SiteFiles { get; internal set; }
+
+    /// <summary>
+    /// The prerendered pages of this application: which there are, which could not be prerendered
+    /// and why. <c>null</c> when none were asked for: <see cref="PlatformFrontendOptions.PreRender"/>
+    /// is off for it, a debug build, or no backend project folder was given.
+    /// </summary>
+    public FrontendPreRenderingResult PreRendering { get; internal set; }
+
+    /// <summary>
+    /// The warnings the Rust compiler gave while dx built this application, and after them those
+    /// it gave only when the application was compiled for this machine to prerender its pages,
+    /// each as its whole text (the warning, the source lines it points at and its notes, without
+    /// colour codes), in the order they were reported; empty when there were none. They are also
+    /// written to <see cref="PlatformFrontendOptions.Output"/>.
     /// </summary>
     public IReadOnlyList<string> CompilerWarnings { get; internal set; } = Array.Empty<string>();
 

@@ -114,7 +114,7 @@ internal sealed class PrecompressedFileMiddleware
             return;
         }
 
-        response.StatusCode = StatusCodes.Status200OK;
+        //The status is not set: it is 200 unless the fallback made it 404, as the static files leave it too.
         response.ContentType = contentType;
         response.Headers.ContentEncoding = coding;
         response.ContentLength = length;

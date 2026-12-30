@@ -139,6 +139,56 @@ public static class UnifiedDiff
         return Parse(patchText).Select(f => f.Path).ToList();
     }
 
+    /// <summary>The most unchanged lines that may lie between two changes of ONE changed place (see <see cref="ListPlaces"/>).</summary>
+    public const int PlaceGap = 6;
+
+    private const int PlaceContext = 3;
+
+    /// <summary>
+    /// The changed places of a patch, in patch order, without applying it. A file removed with a
+    /// <c>delete-file</c> line has none.
+    /// </summary>
+    /// <param name="patchText">The patch text.</param>
+    /// <exception cref="InvalidDataException">The patch is malformed.</exception>
+    public static IReadOnlyList<DiffPlace> ListPlaces(string patchText)
+    {
+        ArgumentNullException.ThrowIfNull(patchText);
+        var places = new List<DiffPlace>();
+        foreach (var file in Parse(patchText))
+        {
+            foreach (var hunk in file.Hunks)
+            {
+                var changed = Enumerable.Range(0, hunk.Lines.Count).Where(i => hunk.Lines[i].Kind != ' ').ToList();
+                for (var i = 0; i < changed.Count;)
+                {
+                    var last = i;
+                    while (last + 1 < changed.Count && changed[last + 1] - changed[last] - 1 <= PlaceGap)
+                    {
+                        last++;
+                    }
+
+                    var from = changed[i];
+                    var to = changed[last];
+                    var lines = hunk.Lines.GetRange(from, to - from + 1);
+                    var around = hunk.Lines.Take(from).TakeLast(PlaceContext)
+                        .Concat(lines)
+                        .Concat(hunk.Lines.Skip(to + 1).Take(PlaceContext));
+                    places.Add(new DiffPlace
+                    {
+                        Path = file.Path,
+                        Line = Math.Max(1, hunk.OldStart + hunk.Lines.Take(from).Count(l => l.Kind != '+')),
+                        RemovedLines = lines.Where(l => l.Kind == '-').Select(l => l.Text).ToList(),
+                        AddedLines = lines.Where(l => l.Kind == '+').Select(l => l.Text).ToList(),
+                        NearbyLines = around.Where(l => l.Kind == ' ').Select(l => l.Text).ToList(),
+                    });
+                    i = last + 1;
+                }
+            }
+        }
+
+        return places;
+    }
+
     private const string DeleteDirective = "delete-file ";
 
     private static List<PatchedFile> Parse(string patchText)

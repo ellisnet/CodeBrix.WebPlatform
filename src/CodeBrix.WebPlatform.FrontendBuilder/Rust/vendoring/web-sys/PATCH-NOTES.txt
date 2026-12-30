@@ -28,7 +28,7 @@ THE PATCH (one, made by rule; never a hand-written diff)
     web-sys gives with it (the platform never sets it).
   How it is proved: per declaration, by the rule
     (libs/CodeBrix.WebPlatform.LibraryChecker/WebSys/WebSysReleaseRule.cs;
-    MAINTAINER-README.txt, THE ONE PATCHED PLATFORM CRATE: web-sys); the gate
+    MAINTAINER-README.txt, THE PLATFORM CRATE PATCHED BY RULE: web-sys); the gate
     (`LibraryChecker patches`) reproduces the patch from the archive and
     proves, independently of the rule, that only such lines were removed,
     that every modified file begins with the change notice and no other file

@@ -44,7 +44,11 @@ This file documents every package of the platform. They target .NET 10
           - the file sources: the interface of a named set of files that the
             backend serves to its frontend by file name, the one line that
             declares (and so registers) a source, and their registry (see
-            FILE SOURCES).
+            FILE SOURCES),
+          - the interface of the one class that lists the pages of the site
+            for the sitemap and for prerendering, and the route tables the
+            frontend build and the backend share (see ROBOTS.TXT AND THE
+            SITEMAP, and PRERENDERED PAGES).
 
     CodeBrix.WebPlatform.Backend
         The ASP.NET Core plumbing every platform backend needs, in one
@@ -52,7 +56,8 @@ This file documents every package of the platform. They target .NET 10
         applications the frontend build wrote into the backend project's
         frontend-built/ folder (with the build's compressed copies, to a
         browser that accepts them) and the developer's own files in
-        wwwroot/, answers
+        wwwroot/, sends a prerendered page for its address and a real 404 for
+        an address that is no page's, answers
         what the platform's rules say about API errors, demands the
         backend's request marker, checks the Origin of hub requests and sends
         the security headers, and serves the file sources the backend
@@ -86,14 +91,21 @@ This file documents every package of the platform. They target .NET 10
         with release builds shrunk by wasm-opt and given Brotli and gzip
         copies of the built files (see COMPRESSION) and, on request, the
         WebAssembly split
-        into pieces that load when they are needed (see CODE SPLITTING). It
-        carries the shared Rust crate (the one set-up call, the REST client,
+        into pieces that load when they are needed (see CODE SPLITTING), a
+        robots.txt and a sitemap (see ROBOTS.TXT AND THE SITEMAP), and each
+        public page's text in the HTML the server sends (see PRERENDERED
+        PAGES). It carries the shared Rust crate (the one set-up call, the REST client,
         the SignalR client, the browser helpers and the other code every
         frontend needs) inside its assembly, and the
         platform's crates - every crate a platform frontend may use without
-        adding its own, as crates.io published them (web-sys with its
-        additive declarations released; see THE PLATFORM'S CRATES) - as one
-        archive beside it, with their third-party notices. Like BackendMapper it is
+        adding its own, as crates.io published them but for a few that the
+        platform changes and marks (web-sys, with its additive declarations
+        released, among them; see THE PLATFORM'S CRATES) - as one
+        archive beside it, with their third-party notices. Only a release
+        build with a sitemap or prerendered pages runs code of the backend: a
+        small program that comes with the package asks it, in a process of its
+        own, which pages the site has, and while pages are prerendered the
+        built backend runs for their data. Like BackendMapper it is
         referenced by the build program only and is not part of the built
         application.
 
@@ -217,6 +229,9 @@ THE PLATFORM'S CRATES come with FrontendBuilder itself: the package copies
 them beside the build program as frontend-crates/platform-crates.zip (one
 archive) with frontend-crates/THIRD-PARTY-NOTICES-PlatformCrates.txt.
 MaterializeAsync writes them into the frontend (see THE PLATFORM'S CRATES).
+The package copies one more folder beside the build program:
+frontend-page-list/, a program the library starts by itself. Keep both folders
+when you copy the build program somewhere else.
 
 Requirements for BackendMapper at build time: the .NET runtime it runs on must
 have the ASP.NET Core shared framework installed beside it (it is, wherever the
@@ -260,7 +275,18 @@ KEY NAMESPACES / USINGS
 
     using CodeBrix.WebPlatform.Core.Applications;
         // FrontendApplication, FrontendApplicationSet, FrontendManifest,
-        // BuiltFrontend
+        // BuiltFrontend, FrontendAddressMatch
+
+    using CodeBrix.WebPlatform.Core.Pages;
+        // ISitePages, SitePage, SitePageAddress
+
+    using CodeBrix.WebPlatform.Core.PreRendering;
+        // PreRenderedPages, PreRenderingStart
+
+    using CodeBrix.WebPlatform.Core.Routes;
+        // FrontendRouteTable, FrontendRoute, FrontendRouteMatch,
+        // FrontendRouteArea, FrontendRouteSegment, FrontendRouteSegmentKind,
+        // FrontendRouteDeclaration, FrontendRouteMarking, FrontendRobotsRule
 
     using CodeBrix.WebPlatform.Core.Crates;
         // CrateBundle, CrateBundles
@@ -272,7 +298,7 @@ KEY NAMESPACES / USINGS
     using CodeBrix.WebPlatform.Backend;
         // AddPlatformBackend, UsePlatformBackend (extension methods),
         // PlatformBackendOptions, PlatformBackendPaths, ResponseCompression,
-        // FrontendFilePrecedence
+        // FrontendFilePrecedence, PlatformBackendStart
 
     using CodeBrix.WebPlatform.Backend.Problems;
         // ApiProblems, ApiProblemWriter, ApiProblemResult,
@@ -302,7 +328,9 @@ KEY NAMESPACES / USINGS
         // PlatformFrontend, PlatformFrontendOptions, FrontendConfiguration,
         // FrontendRequirements, MaterializeResult, FrontendBuildResult,
         // FrontendBuildException, FrontendCompression,
-        // FrontendCompressionResult, CompressedFile
+        // FrontendCompressionResult, CompressedFile, FrontendSiteFiles,
+        // FrontendSitemapFile, FrontendPreRenderingResult,
+        // FrontendSkippedPage, FrontendSkipReason
 
     using CodeBrix.WebPlatform.FrontendBuilder.Applications;
         // FrontendApplicationOptions, FrontendManifestWriter
@@ -770,6 +798,11 @@ them from the manifest (Backend); these types are what both pass around.
             IEnumerable<FrontendApplication> applications);
             // ArgumentNullException; ArgumentException: none, a name twice,
             // more than one default application
+        public FrontendApplicationSet(
+            IEnumerable<FrontendApplication> applications,
+            IReadOnlyDictionary<string, FrontendRouteTable> routeTables);
+            // with route tables by application name (see ROUTE TABLES AND
+            // PRERENDERED PAGES); an application without one is not in it
         public static FrontendApplicationSet FromNames(
             IEnumerable<string> names);
             // null or empty entry = the default application
@@ -782,6 +815,21 @@ them from the manifest (Backend); these types are what both pass around.
                                                       // one; null when absent
         public FrontendApplication this[int index] { get; }
         public int Count { get; }
+        public FrontendRouteTable GetRouteTable(
+            FrontendApplication application);     // null when none is recorded
+        public FrontendAddressMatch Match(string address);
+            // the application an address of the site belongs to and the route
+            // it leads to there; null when it is no application's (below
+            // /api or /assets, for one)
+    }
+
+    public sealed class FrontendAddressMatch
+    {
+        public FrontendApplication Application { get; }
+        public string AddressInApplication { get; }   // without its name
+        public FrontendRouteTable RouteTable { get; } // null when not recorded
+        public FrontendRouteMatch Route { get; }      // null: no route takes it
+                                                      // (or no route table)
     }
 
     public static class BuiltFrontend
@@ -802,6 +850,120 @@ them from the manifest (Backend); these types are what both pass around.
         // is for: BACKEND: HOW THE FRONTEND
         // APPLICATIONS ARE SERVED. Its layout is the platform's business:
         // never write or edit the file yourself.
+
+
+CORE API REFERENCE: THE SITE'S PAGES
+====================================
+
+CodeBrix.WebPlatform.Core.Pages. How a backend says which pages its site has,
+for the sitemap and for prerendering (see ROBOTS.TXT AND THE SITEMAP, THE PAGE
+CLASS, for how the build uses it).
+
+    public interface ISitePages              // implemented by ONE small class
+    {                                        // of the backend: the page class
+        IEnumerable<SitePage> ListPages();   // may use yield return; empty for
+                                             // none, never null
+    }
+
+    public sealed record SitePage(string Address,
+        DateTimeOffset? LastChanged = null);
+        // Address: from the site's root ("/articles/7"; "/sales/orders/7" in
+        // the application "sales"), without "https://..."; percent-encoded or
+        // not. LastChanged: when the page's CONTENT changed, or null; never
+        // the time of the build
+
+    public static class SitePageAddress      // the one written form of a page's
+    {                                        // address
+        public static string Normalize(string address, out string problem);
+            // the address without query, hash and a slash at the end, and
+            // percent-encoded; or null, and why it can be no page's (a clause
+            // without a full stop). What the build judges an address with:
+            // use it to test a page class
+        public static string OfRoute(FrontendRoute route, out string problem);
+            // the address of a route without a dynamic segment
+    }
+
+
+CORE API REFERENCE: ROUTE TABLES AND PRERENDERED PAGES
+======================================================
+
+What the frontend build and the backend share about the pages of the frontend
+applications. An application needs none of it to use the features; a test or a
+tool may.
+
+CodeBrix.WebPlatform.Core.PreRendering:
+
+    public static class PreRenderedPages     // the documents in frontend-built/
+    {
+        public const string FolderName;      // "_codebrix-prerendered", in
+                                             // each application's folder
+        public const string ListFileName;    // "pages.txt", in that folder:
+                                             // the addresses of the prerendered
+                                             // pages, one a line
+        public const string FileExtension;   // ".html"
+        public static IReadOnlyList<string> ReadList(
+            string builtFrontendDirectory, FrontendApplication application);
+            // that list: addresses from the site's root, percent-encoded;
+            // empty when the application has no prerendered pages.
+            // builtFrontendDirectory is frontend-built/ itself
+        public static string GetListFile(FrontendApplication application);
+        public static string GetFolder(FrontendApplication application);
+        public static string GetFile(FrontendApplication application,
+            string address);
+            // paths relative to frontend-built/. GetFile: the document of a
+            // page, address relative to the application; null when a page at
+            // that address can have none
+        public static string DescribeAddressProblem(string address);
+            // why it can have none, as a sentence, or null
+        public static bool IsInFolder(string relativePath);
+        public static bool Remove(string builtFrontendDirectory,
+            FrontendApplication application);
+    }
+
+    public static class PreRenderingStart    // what the build says to the
+    {                                        // backend it starts; a backend's
+        public const string AddressVariable; // own code asks
+        public const string ReadyPath;       // PlatformBackendStart instead
+    }
+
+CodeBrix.WebPlatform.Core.Routes: the ROUTE TABLE of an application, its routes
+in the order in which its router tries them, with the markings of the Sitemap
+derive worked out. A release build reads it from the compiled frontend and
+records it in the manifest; FrontendManifestReader hands it over in the set of
+applications.
+
+    public sealed class FrontendRouteTable
+    {
+        public FrontendRouteTable(IEnumerable<FrontendRouteDeclaration> routes,
+            IEnumerable<string> signedInAreas = null,
+            IEnumerable<string> preRenderOffAreas = null);
+            // ArgumentException with every line of DescribeProblems
+        public static IReadOnlyList<string> DescribeProblems(...);   // same
+        public IReadOnlyList<FrontendRoute> Routes { get; }     // redirects too
+        public IReadOnlyList<FrontendRouteArea> SignedInAreas { get; }
+        public IReadOnlyList<FrontendRouteArea> PreRenderOffAreas { get; }
+        public FrontendRouteMatch Match(string address);
+            // the route an address leads to, relative to the application, as a
+            // browser sends it; null when none takes it. Letter for letter; it
+            // does not know which texts a dynamic segment accepts
+    }
+    public sealed class FrontendRoute        // Text, Name, Segments, IsDynamic,
+                                             // IsCatchAll, TakesEveryAddress
+                                             // (/:..rest), IsRedirect,
+                                             // IsInSignedInArea, IsListed,
+                                             // IsPreRendered, Robots
+                                             // (FrontendRobotsRule),
+                                             // Declaration
+    public sealed class FrontendRouteMatch   // Route, IsInSignedInArea,
+                                             // IsListed, IsPreRendered: of this
+                                             // ONE address
+    public sealed class FrontendRouteDeclaration   // Text, Name, Marking
+                                             // (FrontendRouteMarking: None,
+                                             // Include, LeaveOut, Disallow),
+                                             // PreRenderOff, IsRedirect
+    public sealed class FrontendRouteArea    // Text, Segments
+    public sealed class FrontendRouteSegment // Kind (FrontendRouteSegmentKind:
+                                             // Fixed, Dynamic, CatchAll), Text
 
 
 CORE API REFERENCE: CRATE BUNDLES
@@ -1170,6 +1332,17 @@ the same wherever the type is named).
             // THE OFFLINE FILE)
     }
 
+    public static class PlatformBackendStart
+    {
+        public static bool IsForPreRendering { get; }
+            // true when the frontend build started this backend for the data
+            // of the pages it prerenders, and stops it afterwards. Leave out
+            // of such a start what the pages do not need: migrations,
+            // workers, calls to other services, rate limits. The built
+            // frontend and the offline file are not looked at in it (see
+            // PRERENDERED PAGES, WHAT THE BACKEND NEEDS).
+    }
+
 UsePlatformBackend adds, in this order and each only when its option is on:
 the compression of the backend's answers (CompressResponses; off by
 default), first, so that it covers the platform's own error bodies too; the
@@ -1186,6 +1359,10 @@ answer. The fallbacks and the unknown-API answer are endpoints of the lowest
 priority, so a controller or a hub always wins over them.
 
 It THROWS at start-up (the message says what to do):
+    InvalidOperationException   from AddPlatformBackend: the environment
+                                variable CODEBRIX_WEBPLATFORM_PRERENDERING is
+                                set and is no http address of this machine
+                                alone (remove it for an ordinary start)
     InvalidOperationException   AddPlatformBackend was not called; the
                                 X-Requested-With check is on and no marker is
                                 declared (or the assembly cannot be told or
@@ -1217,6 +1394,14 @@ BACKEND API REFERENCE: THE OPTIONS
         bool ServeFrontendApplications;     // the files of frontend-built/
                                             // and wwwroot/ and the
                                             // applications' fallbacks
+        bool TreatCatchAllRouteAsNotFound;  // for an application whose route
+                                            // table the build recorded: 404,
+                                            // with its index.html, for an
+                                            // address only its top-level
+                                            // catch-all route takes. Off: 200,
+                                            // for a catch-all that is a page
+                                            // of its own (see PRERENDERED
+                                            // PAGES, THE 404)
         FrontendFilePrecedence FilePrecedence;
                                             // DEFAULT BuiltFrontendWins; or
                                             // WebRootWins: which file an
@@ -1357,7 +1542,8 @@ of either folder; at an address both folders have, FilePrecedence decides.
 THE MANIFEST. When the frontend build fills frontend-built/ it writes,
 beside the applications, a small file named codebrix-frontends.toml
 (FrontendManifest.FileName): it tells the backend which frontend
-applications were built and where they are. The backend reads it ONCE, in
+applications were built and where they are, and the routes of an application
+for which RobotsTxt, Sitemap or PreRender is on. The backend reads it ONCE, in
 UsePlatformBackend, from frontend-built/, and serves what it names; the
 backend's code names no application anywhere. The file is BUILD OUTPUT: it
 is rewritten on every build, never edited, never committed, and never
@@ -1398,6 +1584,16 @@ For GET and HEAD the backend serves:
                                    no file of the shorter name beside it,
                                    and every .br / .gz file in wwwroot/, is
                                    an ordinary file.
+    a prerendered page's           the page's own document in place of the
+      address                        application's index.html, with the same
+                                   headers; the document has no address of
+                                   its own (its name answers 404)
+    an address that is no page     index.html as above, with the status 404:
+      of an application whose        no route takes it, or only the top-level
+      route table is recorded        catch-all route (/:..segments) does
+                                   (TreatCatchAllRouteAsNotFound off: that
+                                   one is 200). Without a recorded route
+                                   table every address answers 200.
     a file-like address that       404. An address whose last segment has a
       does not exist                 dot is a file (/assets/x.js), as in
                                    ASP.NET Core's MapFallbackToFile.
@@ -1449,8 +1645,11 @@ backend project's folder under `dotnet run`):
     frontend-built/   THE BUILD'S. The fixed name is BuiltFrontend.FolderName
                       (no option). BuildAsync fills it (see STEP 3) with the
                       built applications, their .br / .gz copies, the
-                      manifest and the folder's own .gitignore; a full build
-                      leaves exactly the built applications in it. Build
+                      manifest and the folder's own .gitignore, and, when
+                      they are switched on, robots.txt and the sitemap files
+                      at its top and the prerendered pages in each
+                      application's folder; a full build leaves nothing else
+                      in it. Build
                       output: never edited, never committed (see GIT: WHAT IS
                       BUILD OUTPUT).
     wwwroot/          THE DEVELOPER'S. ASP.NET Core's web root, holding only
@@ -1534,6 +1733,19 @@ which is:
     from a publish folder    the current folder: run it with the publish
                              folder as the current folder (or pass
                              --contentRoot <folder>)
+
+Each project that references the backend (its tests) gets the copy in its build
+output too. With thousands of prerendered pages that is a lot of disk; a backend
+that is run by `dotnet run` or from a publish folder only can leave the build
+output without it. In the backend's .csproj (publishing is not changed by it):
+
+    <Target Name="KeepBuiltFrontendOutOfBuildOutput"
+            BeforeTargets="AssignTargetPaths">
+      <ItemGroup>
+        <None Condition="$([System.String]::Copy('%(None.Link)').StartsWith('frontend-built/'))"
+              CopyToOutputDirectory="Never" />
+      </ItemGroup>
+    </Target>
 
 (`dotnet publish/App.dll` started from another folder has that other folder
 as its content root and serves no frontend: ASP.NET Core's usual rule, the
@@ -2638,8 +2850,25 @@ everything else in the options is shared by all of them.
         public int? SharedChunkLimit { get; set; }        // null:
             // DefaultSharedChunkLimit (const); the most shared chunks, the
             // common one included; 1: one chunk for all shared code
+        public bool? RobotsTxt { get; set; }              // the four of
+        public bool? Sitemap { get; set; }                // ROBOTS.TXT AND THE
+        public string BaseUrl { get; set; }               // SITEMAP and
+        public bool? PreRender { get; set; }              // PRERENDERED PAGES:
+            // null or false: off; release builds only
+        public TimeSpan SitePagesTimeLimit { get; set; }  // for the backend's
+            // page class; default DefaultSitePagesTimeLimit (static)
+        public int? PreRenderPagesAtOnce { get; set; }    // null: the machine's
+            // processors, at most MostPreRenderPagesAtOnce (const)
+        public TimeSpan PreRenderPageTimeLimit { get; set; }   // default
+            // DefaultPreRenderPageTimeLimit (static)
+        public TimeSpan BackendStartTimeLimit { get; set; }    // default
+            // DefaultBackendStartTimeLimit (static); for a backend started for
+            // the pages' data
+        public IDictionary<string, string> BackendEnvironmentVariables { get; }
+            // empty; for a backend a release build runs code of
         public string BackendProjectPath { get; set; }    // the backend's
-            // .csproj; built in Release by MaterializeAsync
+            // .csproj; built in Release by MaterializeAsync, and again by a
+            // release build with a sitemap or prerendered pages
         public string BackendAssemblyPath { get; set; }   // the assembly to
             // read; default: what the Release build of the project produces.
             // Set only this (no project) to read an assembly already built.
@@ -2703,6 +2932,9 @@ everything else in the options is shared by all of them.
         public int? SharedChunkThreshold { get; set; }    // null: the
         public int? SharedChunkLimit { get; set; }        // options' value,
             // else the default (see CODE SPLITTING, THE SHARED CHUNKS)
+        public bool? Sitemap { get; set; }                // null: the
+        public bool? PreRender { get; set; }              // options' value,
+            // else off
         public IList<string> ServeFeatures { get; }       // empty: the
             // options' ServeFeatures
     }
@@ -2777,6 +3009,11 @@ everything else in the options is shared by all of them.
             // the same; keepFunctionNames: a release build passes
             // --debug-symbols true instead of false, and every build ends
             // with --keep-names
+        public static IReadOnlyList<string> GetDxBuildArguments(
+            FrontendConfiguration configuration, string applicationName,
+            bool wasmSplit, bool keepFunctionNames, bool preRender);
+            // the same; preRender: a release build ends with
+            // --features codebrix-webplatform/prerender
     }
 
     public enum FrontendConfiguration { Release, Debug }
@@ -3010,7 +3247,8 @@ STEP 3 - BuildAsync / ServeAsync
     in its frontend folder, each from a clean target/dx folder:
         dx <GetDxBuildArguments(configuration, name, wasmSplit)>
     (--base-path <name> for a named application, --wasm-split for one built
-    with splitting) with this environment:
+    with splitting, --features codebrix-webplatform/prerender for one whose
+    pages a release build prerenders) with this environment:
         PATH     the packaged Tailwind's folder FIRST (tailwind/<rid>/ beside
                  the build program; dx runs the tailwindcss it finds on
                  PATH, so a Tailwind installed on the machine is never the
@@ -3056,6 +3294,14 @@ STEP 3 - BuildAsync / ServeAsync
     slower work (MaterializeAsync builds the backend), as WorkSite's build
     program does.
 
+    A RELEASE BUILD WITH RobotsTxt, Sitemap OR PreRender ON does more, in this
+    order: it checks those settings; builds the backend and asks its page class
+    for the pages of the site (Sitemap, PreRender); runs dx; compiles each
+    prerendered frontend for this machine, starts the backend and draws the
+    pages (PreRender); and only then touches the built frontend folder.
+    Whatever stops such a build stops it before that. See ROBOTS.TXT AND THE
+    SITEMAP and PRERENDERED PAGES.
+
     THE BUILT FRONTEND FOLDER. backendProjectDirectory is the BACKEND
     PROJECT'S FOLDER (its content root, where its .csproj is), which must
     exist; the library appends frontend-built (BuiltFrontend.FolderName,
@@ -3067,13 +3313,17 @@ STEP 3 - BuildAsync / ServeAsync
         BACKEND: HOW THE FRONTEND APPLICATIONS ARE SERVED), with the
         folder's own .gitignore;
       - the folder belongs to the build entirely: afterwards it holds
-        EXACTLY the built applications - everything else in it (an old
+        EXACTLY what the build wrote - everything else in it (an old
         application's folder, a stray file) is removed, except its
         .gitignore. wwwroot/ is never touched by the build;
       - a default application's site with an entry named like another
         application (a folder "sales" beside an application "sales") is
         refused with a FrontendBuildException, before the folder is
         touched;
+      - then the prerendered pages (in _codebrix-prerendered/ of their
+        application's folder), robots.txt and the sitemap files, for the
+        settings that are on; a built site with an entry of the first name, or
+        a file of the others' names, is refused before the folder is touched;
       - then, beside each compressible file of the built applications, the
         compressed copies CompressOutput asks for (<name>.br and <name>.gz
         for a Release build by default, none for a Debug build; see
@@ -3092,8 +3342,9 @@ STEP 3 - BuildAsync / ServeAsync
     application's folder, the manifest or the .gitignore. The other
     applications' output stays as it is - or missing, which is not an error
     at build time (the backend reports what it finds). The manifest is
-    written for ALL registered applications, only this application's files
-    are compressed, and result.Applications holds only this result. A build
+    written for ALL registered applications, robots.txt and the sitemap for the
+    whole site, of the applications' files only this one's are
+    compressed, and result.Applications holds only this result. A build
     program can offer it as an argument:
         var built = name == null
             ? await frontend.BuildAsync(FrontendConfiguration.Release, backend)
@@ -3136,10 +3387,23 @@ STEP 3 - BuildAsync / ServeAsync
                                                  // it (see COMPRESSION);
                                                  // null without a backend
                                                  // project folder
+        FrontendSiteFiles SiteFiles;             // robots.txt and the sitemap
+                                                 // (see ROBOTS.TXT AND THE
+                                                 // SITEMAP); the same object
+                                                 // for every application;
+                                                 // null without a backend
+                                                 // project folder
+        FrontendPreRenderingResult PreRendering; // its prerendered pages and
+                                                 // the skipped ones (see
+                                                 // PRERENDERED PAGES); null
+                                                 // when none were asked for
         IReadOnlyList<string> CompilerWarnings;  // the Rust compiler's
                                                  // warnings, each whole,
                                                  // without colour codes;
-                                                 // empty when none
+                                                 // empty when none. After
+                                                 // dx's, those only the build
+                                                 // for this machine gave
+                                                 // (prerendered pages)
         FrontendSizeReport Sizes;                // its WebAssembly files'
                                                  // sizes (see THE SIZE
                                                  // REPORT AND FUNCTION NAMES)
@@ -3279,8 +3543,11 @@ STEP 3 - BuildAsync / ServeAsync
         missing backend project folder; a blank or rooted path, or one with
         a "." or ".." segment; the manifest's name at the top; any
         .gitignore; a .br / .gz name; a path inside (or naming) a
-        registered named application's folder; an existing folder; a file
-        the root application's built site holds; a CompressOutput or
+        registered named application's folder; one with the folder name of the
+        prerendered pages in it; an existing folder; a file
+        the root application's built site holds; for a release build,
+        robots.txt while RobotsTxt is on and any sitemap*.xml while Sitemap
+        is, which the build writes itself; a CompressOutput or
         CompressibleExtensions a build would refuse.
       - ITS LIFETIME: such a file does NOT survive a build that replaces its
         place. A full BuildAsync and a build of the root application remove
@@ -3298,9 +3565,13 @@ THE PLATFORM'S CRATES
     wasm-bindgen-futures, futures-core and what they need) with the Dioxus
     features the platform offers (minimal, web, router, document, mounted,
     asset, wasm-split, and devtools for hot reload), an XML reader,
-    roxmltree, and a DEFLATE / zlib / gzip reader and writer, flate2 (both
-    below), at the platform's versions, as crates.io published them -
-    web-sys with its additive declarations released (below). An
+    roxmltree, a DEFLATE / zlib / gzip reader and writer, flate2 (both
+    below), and Dioxus's HTML renderer, dioxus-ssr, at the platform's
+    versions, as crates.io published them - except the crates the platform
+    changes: web-sys, with its additive declarations released, and
+    dioxus-core, with a defect of suspense mended (both below), and
+    any crate PlatformCrates.ReadNotices() says is MODIFIED (each changed
+    file begins with a notice of the change). An
     application chooses, with PlatformFrontendOptions.CrateMode, where its
     frontend's crates come from:
 
@@ -3320,12 +3591,13 @@ THE PLATFORM'S CRATES
 
         (directory is the path from that frontend to the vendor folder.)
         In both modes the file ends with a patch table that gives the shared
-        crate's two package names to the frontend's own copies (see SHARING
+        crate's package names to the frontend's own copies (see SHARING
         RUST CODE BETWEEN FRONTENDS):
 
             [patch.crates-io]
             codebrix-webplatform = { path = "platform/codebrix-webplatform" }
             codebrix-webplatform-types = { path = "platform/codebrix-webplatform/types" }
+            codebrix-webplatform-macros = { path = "platform/codebrix-webplatform/macros" }
         Nothing is downloaded, ever. A crate (or a version) that is not among
         the platform's or a registered bundle's is an error ("no matching
         package"); that is the moment to switch mode.
@@ -3512,6 +3784,19 @@ WEB-SYS: THE RELEASED DECLARATIONS
         licence used for web-sys - asks of modified files; the licence text
         stays inside the crate. A package that carries the platform's web-sys
         carries it byte for byte, notices included; never strip them.
+
+DIOXUS-CORE: WHAT IS BEHIND A SUSPENSE FALLBACK
+    The platform's dioxus-core writes nothing to the page for what is behind a
+    SuspenseBoundary's fallback, and never gives two nodes of a page the same
+    ElementId. In crates.io's release both can happen when a boundary that was
+    shown goes behind its fallback again, for example when the backend's answers
+    come before a lazily loaded piece; the application can then stop with
+    "node.setAttribute is not a function". Nothing is to be done for it.
+      * ONE DIFFERENCE TO KNOW, with one boundary inside another (Dioxus itself
+        puts one around every application): the effects (use_effect) of a
+        component that is created, or comes out of its own suspense, while an
+        OUTER boundary shows its fallback run when the outer boundary shows the
+        component, not while it is hidden.
 
 AN XML READER: roxmltree
     Every frontend may use roxmltree, a crate that READS XML into a read-only
@@ -3986,6 +4271,559 @@ folder the build writes) carries its own .gitignore (see GIT: WHAT IS BUILD
 OUTPUT). No ignore rule of the application's is needed.
 
 
+ROBOTS.TXT AND THE SITEMAP
+==========================
+
+A release build can write the two files search engines read: robots.txt, and a
+sitemap with every public page. Both are off by default and made at build time;
+the backend serves them like any built file, with nothing to write in it.
+
+THE FOUR SETTINGS (PreRender is the setting of PRERENDERED PAGES, below)
+
+    setting     PlatformFrontend-  FrontendApplica-  property of the BUILD
+                Options            tionOptions       PROGRAM's project file
+    RobotsTxt   bool?              -                 WebPlatformRobotsTxt
+    Sitemap     bool?              bool?             WebPlatformSitemap
+    BaseUrl     string             -                 WebPlatformBaseUrl
+    PreRender   bool?              bool?             WebPlatformPreRender
+
+    options.RobotsTxt = true;
+    options.Sitemap = true;
+    options.BaseUrl = "https://www.example.com/";
+
+  - RELEASE BUILDS ONLY (FrontendConfiguration.Release). A debug build writes
+    none of it and removes what an earlier release build wrote; ServeAsync
+    does neither.
+  - WHICH VALUE COUNTS. An application's own value, else the whole build's,
+    else off (WasmSplit differs: there an application takes the FIRST one's).
+  - THE PROJECT FILE is for a build with ONE application. A value set in the C#
+    options wins, and the build says so when the two differ. With several
+    applications the properties are ignored, with a warning for each. They
+    take true or false in any letter case, and work on the command line too
+    (dotnet run -p:WebPlatformSitemap=true). They are read from the program
+    that is running (its entry assembly).
+  - BaseUrl IS THE SITE'S ADDRESS ALONE: http or https, a host, an optional
+    port, with or without one slash at the end. A path, a query, a fragment, a
+    user name or a password is refused. Required when the sitemap is on for
+    any application; robots.txt and PreRender do not need it. A value that is
+    given is always checked.
+  - A release build lists every wrong setting at once and stops before dx is
+    started. A debug build goes on and says "Warning: a release build would
+    stop here: ...".
+
+THE DERIVE AND THE MARKINGS. An application takes part by deriving the shared
+crate's Sitemap beside Routable on the route enum its Router is given. RobotsTxt
+needs it in EVERY application of the build, Sitemap and PreRender in those they
+are on for.
+
+    use codebrix_webplatform::Sitemap;
+    use dioxus::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Routable, Sitemap)]
+    #[sitemap(signed_in("/desk"))]              // areas: on the enum, repeatable
+    #[pre_render(off("/lab"))]
+    #[rustfmt::skip]
+    enum Route {
+        #[route("/")]                 Home {},
+        #[route("/articles/:slug")]   Article { slug: String },
+        #[route("/search?:q")]        #[sitemap(disallow)]   Search { q: String },
+        #[route("/sign-in?:next")]    #[sitemap(leave_out)]  #[pre_render(off)]
+                                      SignIn { next: String },
+        #[route("/desk")]             Desk {},
+        #[route("/desk/help")]        #[sitemap(include)]    Help {},
+        #[route("/lab")]              Lab {},
+        #[route("/map-room")]         #[pre_render(off)]     MapRoom {},
+        #[route("/:..segments")]      NotFound { segments: Vec<String> },
+    }
+
+    marking                      sitemap     robots.txt           prerendered
+    none, outside every
+      signed-in area             listed      nothing              yes
+    on the enum:
+    sitemap(signed_in("/desk"))  not listed  the area disallowed  never
+    pre_render(off("/lab"))      unchanged   unchanged            no
+    on a route:
+    sitemap(include), in a
+      signed-in area             listed      the page allowed     never
+    sitemap(leave_out)           not listed  nothing              yes, outside a
+                                                                  signed-in area
+    sitemap(disallow)            not listed  the page disallowed  never
+    pre_render(off)              unchanged   unchanged            no
+
+  - An area is an address and everything below it, segment by segment (/desk
+    holds /desk/x, not /desktop). It may have dynamic segments
+    (/teams/:team/plans), and no query, hash or catch-all. "/" is the whole
+    application. Addresses are written as the enum writes its routes, without
+    the name the application is served below.
+  - A route has one sitemap word. Two routes with the same addresses need the
+    same markings.
+  - Redirects and catch-all routes are never listed and never prerendered, and
+    need no marking.
+  - A CHILD ROUTER's enum (#[child(..)]) derives Sitemap too and marks its own
+    routes; the variant that holds it takes no marking (an area on the parent
+    covers it).
+  - The derive needs dioxus's router feature and `use dioxus::prelude::*;` in
+    the enum's module, as Routable does, and no line in Cargo.toml. BuildAsync
+    leaves nothing of it in the files that ship.
+  - A mistake is a compiler error, or stops the build when only the whole table
+    shows it ("The route table of ... cannot be used: ..."); both name the route
+    and say what to write.
+
+THE PAGE CLASS. The build knows the page of a route without a dynamic segment.
+The pages of /articles/:slug only the backend knows: ONE class that implements
+ISitePages (CORE API REFERENCE: THE SITE'S PAGES), in the backend or in a
+library it uses, registered nowhere.
+
+    public sealed class SitePages : ISitePages
+    {
+        public IEnumerable<SitePage> ListPages()
+            => Articles.All.Select(a => new SitePage(
+                "/articles/" + Uri.EscapeDataString(a.Slug), a.LastChanged));
+    }
+
+  - WHEN. A release build with Sitemap or PreRender on for any application asks
+    it once, before dx is started. RobotsTxt alone does not.
+  - THE BACKEND IS NOT STARTED: the class needs a public constructor without
+    parameters and opens its data itself. There is no dependency injection, no
+    configuration and no request. It runs in a process of its own; the current
+    directory is the backend project's folder (BackendProjectPath), and
+    BackendEnvironmentVariables are set. Its console output is in the build's.
+  - WHICH BACKEND. BackendProjectPath is built first, every time. An assembly
+    named alone (BackendAssemblyPath) is taken as it is, with its
+    .runtimeconfig.json and its other files beside it, and the build says when
+    it was built.
+  - Encode a percent sign, a slash, a question mark or a hash that is part of a
+    NAME (Uri.EscapeDataString). A query, a hash and a slash at the end are
+    dropped.
+  - Return everything: addresses of routes that are marked out are dropped and
+    counted. To keep one page out, do not return it. Returning a fixed route's
+    address gives that page its date.
+  - A NAME WITH A DOT in the last segment gives no page: the backend answers such
+    an address as a file's (404), encoded or not. The router's links hide it, for
+    they ask nobody. Use the item's id, a slug without dots, or a fixed segment
+    behind the name (/articles/:slug/read), here and in the links.
+  - Of two addresses that open the same page return one, the one the site's links
+    use. The other opens too, without a prerendered document.
+  - Several classes are all asked. Abstract and generic ones are passed over;
+    `internal` is fine.
+  - It has SitePagesTimeLimit (five minutes; Timeout.InfiniteTimeSpan for
+    none).
+  - Pages created after the build are known to the next one.
+
+WHAT IS WRITTEN, at the top of frontend-built/, with the compressed copies of
+the build's own settings:
+
+    robots.txt                    when RobotsTxt is on
+    sitemap.xml                   when Sitemap is on for an application that has
+                                  a page to list; always an index
+    sitemap-<application>.xml     one application's pages; the root
+                                  application's is sitemap-app.xml. Further
+                                  parts, -2, -3 ..., when a file reaches the
+                                  protocol's limit (50,000 addresses or
+                                  52,428,800 bytes)
+
+A date (lastmod) is written only when the page class gives one. A build of one
+application writes the files of the whole site again, with the other
+applications' routes as their last release build recorded them.
+
+THE LINES OF ROBOTS.TXT. Everything is allowed that no line disallows. "$" ends
+an address, "?" begins a query, "*" is any text; the longest line that fits
+counts.
+
+    disallow on /search        Disallow: /search$  /search?  /search/$
+                               /search/?   (not /search-tips)
+    signed_in("/desk")         Disallow: /desk$  /desk?  /desk/
+    include on /desk/help      Allow: the same four forms as disallow
+    disallow on /drafts/:id    Disallow: /drafts/*  and Allow lines for the
+                               public pages that would take (/drafts/new)
+    signed_in("/")             the start page, and one area for each first
+                               segment; never "Disallow: /"
+
+  - NEVER disallowed: /api, an application's assets/, or one application by
+    another one's routes. A crawler that draws a page needs them.
+  - The last line names the sitemap when there is one.
+  - robots.txt asks; it protects nothing. A signed-in page's data needs
+    [Authorize], and the file shows everyone the addresses you marked.
+
+WHAT THE BUILD SAYS. "Dropped" addresses are of routes you marked out. "Left
+out" is worth a look:
+
+    "... addresses the backend returned are left out. Correct them in ListPages"
+        each reason with examples: no "/" at the start, an empty, "." or ".."
+        segment, a dot in the last segment (the backend answers such an address
+        as a file's: 404), no route's, a redirect's, below /api or /assets, the
+        same page twice
+    "no page is known of this route with a dynamic segment"
+        let ListPages return its pages, or mark the route sitemap(leave_out)
+        (and pre_render(off) with prerendering on)
+    "... pages of routes without a dynamic segment are left out"
+        a visitor who opens the address does not get the page: give the route
+        another address
+    "No route table is recorded for ..."
+        build every application once in Release (BuildAsync without a name)
+    "robots.txt has no line for ..."
+        a signed-in area that starts with a dynamic segment (/:tenant) gets
+        none: a line for it would take the files that public pages load
+    "robots.txt keeps crawlers from ... files"
+        files of wwwroot/ or of a public folder lie below a marked address
+    "... marked #[sitemap(disallow)], which without robots.txt only leaves ..."
+        disallow without RobotsTxt does what leave_out does
+
+WHAT STOPS THE BUILD, always before frontend-built/ is touched:
+
+    a wrong setting; BaseUrl missing with the sitemap on
+    "The routes of ... are not known to the build, and ... needs them"
+        the route enum lacks the derive
+    "The site's pages could not be listed ...", "Listing the site's pages took
+    longer than ..."
+        the page class has no public constructor without parameters, throws,
+        returns null or does not end; or the backend is no program that can be
+        started
+    "... is marked #[sitemap(disallow)], but its address starts with a dynamic
+    segment"
+        give it a fixed first segment, or use leave_out
+    "The site of the root application has a file 'robots.txt' of its own"
+        (or a sitemap*.xml): remove it from the frontend's public folder, or
+        switch the setting off
+    an address of 2,048 characters or more; more than 50,000 sitemap files
+
+A ROBOTS.TXT OF YOUR OWN. Leave RobotsTxt off and put the file into wwwroot/
+(or the root application's public folder). With the setting on the built file
+is served and the one in wwwroot/ is hidden, as for every built file (THE BUILT
+FRONTEND FOLDER AND wwwroot/, PRECEDENCE).
+
+    public sealed class FrontendSiteFiles    // FrontendBuildResult.SiteFiles
+    {
+        string RobotsTxtFile;                    // full path, or null
+        IReadOnlyList<string> RobotsTxtRules;    // the Allow / Disallow lines
+        string SitemapFile;                      // sitemap.xml, or null
+        IReadOnlyList<FrontendSitemapFile> Sitemaps;   // the files it names:
+                                                 // ApplicationName, Path,
+                                                 // AddressCount (null for one
+                                                 // left as an earlier build
+                                                 // wrote it)
+        IReadOnlyList<string> RemovedFiles;      // of an earlier build
+        FrontendCompressionResult Compression;
+    }
+
+
+PRERENDERED PAGES
+=================
+
+With PreRender on, a release build draws each public page of an application
+once, on the build machine, and writes it as an HTML document with the page's
+text in it. The backend sends that document for the page's address, to every
+visitor and every crawler alike. In the browser the application is then
+ATTACHED to the page: it draws the same page in its own memory and binds itself
+to the elements that are on screen. Nothing is drawn twice and no code runs on
+the server for it.
+
+    options.PreRender = true;       // or FrontendApplicationOptions.PreRender,
+                                    // or WebPlatformPreRender (see THE FOUR
+                                    // SETTINGS)
+
+THE RULE: THE PAGE THE APPLICATION DRAWS BEFORE IT IS ATTACHED MUST BE THE PAGE
+THE BUILD MACHINE DREW. What only the visitor's browser can answer stays open
+until then.
+
+WHICH PAGES: the public ones of the route enum, and for a route with a dynamic
+segment those of the page class (ROBOTS.TXT AND THE SITEMAP). Never one in a
+signed-in area, one marked disallow or pre_render(off), a redirect or a
+catch-all. A page marked leave_out is; mark one with a password field
+pre_render(off) too, or it is skipped (password_field, below).
+
+WHAT THE BUILD DOES. dx gets --features codebrix-webplatform/prerender for such
+an application. Then cargo compiles the frontend a second time, for the build
+machine (nothing to install; no browser is needed). The build starts the built
+backend, draws every page in a process of its own, several at once, and stops
+the backend. The documents go into frontend-built/ with their compressed
+copies. A build without a backend project folder prerenders nothing and says
+so.
+
+WHAT THE APPLICATION NEEDS
+  - the Sitemap derive; `codebrix-webplatform = { path = "platform/codebrix-webplatform" }`
+    in [dependencies]; `main` ending in codebrix_webplatform::launch(App) (THE
+    START); the generated configure_platform called with use_hook in the root
+    component; an EMPTY <div id="main"></div> when it has an index.html of its
+    own.
+  - code that compiles for the build machine: ALL of the application's, that of
+    pages marked pre_render(off) too, or none of its pages can be prerendered.
+    Modules and crates of its own that exist for WebAssembly only go behind
+    #[cfg(target_arch = "wasm32")], with a stand-in that draws the same elements
+    a visitor sees at first. Code that only calls web-sys compiles; it must not
+    RUN before the attach (it panics there).
+  - nothing of the kind for the family's add-ins: WebGpu, Audio, GameEngine and
+    Plotter compile for the build machine. Name the audio engine, the game's
+    canvas and host and the plot's canvas as on any page, with no cfg and no
+    stand-in. Until the attach a canvas draws its waiting state (A WEBGPU AREA,
+    below) and the audio engine reports what it reports in a browser before the
+    visitor's first action. The AGENT-READMEs of Audio, GameEngine and Plotter
+    have the details under PRERENDERED PAGES.
+  - no `style` attribute on a prerendered page: the Content-Security-Policy
+    refuses one in HTML that arrives. Use classes (or SVG attributes).
+  - browser::set_document_classes for the classes of <html> and <body>, and
+    browser::set_title for the title. Dioxus's document::Meta, Link and
+    Stylesheet are written into the page.
+  - on its not-found component
+    document::Meta { name: "robots", content: "noindex" }: a page that has it is
+    not prerendered. The build notices a "nothing here" page by itself only
+    when a request of it is answered 404.
+
+BEFORE THE ATTACH (codebrix_webplatform::browser; the same on the build machine
+and in the browser)
+    attached().await          goes on once the application is attached; at once
+                              on any other page; never on the build machine
+    attaching()               not yet attached, for code that cannot wait; a
+                              component that asked it while it was drawn is
+                              drawn again afterwards
+    sleep_ms, has_webgpu_adapter            wait
+    today_if_known, local_hour_if_known     None; asked again afterwards
+    origin, local_time        an empty text; asked again afterwards
+    today, local_hour         cannot say "not known": a page that asks one
+                              while it is drawn is not prerendered
+    set_title, set_document_classes         kept until then
+  "Asked again" holds for a component, a memo, an effect or a resource. A value
+  that was only kept (use_hook, a spawned task) is not asked again.
+    requests                  A public GET (HEAD) is sent: on the build machine
+                              to the backend. In the browser the PAGE answers a
+                              public GET read as JSON that it was drawn from,
+                              without a request, until the attach. A request
+                              that needs sign-in or changes state, a session
+                              refresh and a hub connection wait. Files
+                              (_bytes, _stream, _range) are asked of the
+                              backend, and the attach waits for them.
+  A public endpoint that tells who is signed in looks like content: await
+  attached() before you ask it. Effects and spawned tasks run on the build
+  machine too; a timer or a loop begins with attached().await.
+  THE ORDER in which answers arrive is another one in the browser than on the
+  build machine. An id or a number given in the order of drawing (a counter for
+  the ids of SVG patterns) differs when parts of the page wait for answers of
+  their own: make it from the content.
+  A KEPT SETTING (local storage): start the signal with the default, and set it in
+  a task after attached().await.
+  WHAT THE TEXT DOES NOT NEED - a lazily loaded piece of code, a font, a sound, a
+  large table a tool works with - is asked for after attached().await: the attach
+  waits for everything that is under way, and an answer that came before it is in
+  the document.
+  A WEBGPU AREA: the `pending` element of the WebGpu add-in's WebGpuBoundary is
+  what stands there before the attach. The boundary asks the browser about
+  WebGPU only after it, by itself: the application is attached to the page as it
+  arrived, and the canvas appears afterwards (the CodeBrix.WebPlatform.WebGpu
+  AGENT-README, WHILE THE BROWSER HAS NOT ANSWERED, has the element and a
+  standard text). GameCanvas of the GameEngine add-in and PlotCanvas of the
+  Plotter add-in have the boundary inside and take the same `pending`: words a
+  search engine reads in that place, in an element whose classes hold the
+  canvas's space. Without it the place is empty until the canvas comes:
+
+    PlotCanvas {
+        model, fonts, class: "h-96 w-full",
+        pending: rsx! {
+            div { class: "h-96 w-full",
+                p { "Temperature over the last hour: between 18 and 21 degrees." }
+                WebGpuPending {}
+            }
+        },
+    }
+
+WHAT THE BACKEND NEEDS
+  - Everything it needs to answer the public pages (a database, another
+    service) must be running and reachable from the build machine.
+  - It is started from its built files, in the project's folder, with the
+    environment of the build program: in ASP.NET Core's Production environment
+    unless that says otherwise, so without development settings and user
+    secrets. What it needs besides:
+        options.BackendEnvironmentVariables["ASPNETCORE_ENVIRONMENT"] = "Development";
+        options.BackendEnvironmentVariables["ConnectionStrings__Main"] = "...";
+    Look at what the Production settings name: it may be the real database.
+  - Its Program.cs leaves out what the pages do not need - migrations, workers,
+    calls to other services, rate limits (all requests come from 127.0.0.1):
+        if (!PlatformBackendStart.IsForPreRendering) { ... }
+  - AddPlatformBackend must be called. Nothing needs to be done about the
+    address, UseHttpsRedirection, AllowedHosts, the offline file or an old
+    frontend-built/.
+  - An answer must not hold an address made from the request's host: while pages
+    are drawn that is the build machine's own (127.0.0.1).
+  - A 404 means that there is no such PAGE. An endpoint for a part of a page that
+    may have nothing (no drawing, no related articles) answers 200, with an empty
+    list or a [WireOptional] member that is absent; a 404 keeps the whole page
+    out, also when the component copes with it.
+  - A page can ask for /api and the files of wwwroot/ while it is drawn, not for
+    a file of its own built site.
+  - To try such a start by hand: set CODEBRIX_WEBPLATFORM_PRERENDERING to
+    http://127.0.0.1:5001 and run the backend. It ends when its standard input
+    ends.
+
+THE OPTIONS (PlatformFrontendOptions)
+    PreRenderPagesAtOnce          null: the machine's processors, at most
+                                  MostPreRenderPagesAtOnce. At least 1
+    PreRenderPageTimeLimit        30 seconds for one page, its requests
+                                  included; whole seconds, 1 second to 1 hour.
+                                  A page that keeps drawing without waiting for
+                                  an answer is given up after a third of it
+    BackendStartTimeLimit         1 minute; Timeout.InfiniteTimeSpan for none
+    BackendEnvironmentVariables   empty; for the backend and the page class;
+                                  never written to Output
+
+A PAGE THAT CANNOT BE PRERENDERED IS SKIPPED, not an error: it is served as it
+would be without prerendering, the sitemap is not changed by it, and the build
+succeeds. The build groups such pages by their first reason and gives a few of
+each kind in full. The codes:
+
+    not_found         a request of the page was answered 404: do not return the
+                      address in ListPages, or correct the request; a part
+                      for which there is nothing is answered 200
+    request_failed    another public request failed (401, a server error, no
+                      answer, an answer that cannot be read). A question about
+                      the signed-in visitor waits for attached()
+    answers_differ    one address was asked twice and answered differently
+    error             a component returned an error, also a caught one
+    panic             the application panicked: most often a call to the browser
+    never_at_rest     it was not finished in time; the text names the awaited
+                      request, or says that something draws without an end
+    inline_style      a style attribute
+    password_field    an input whose type is password: mark the route
+                      pre_render(off), or draw the field after attached()
+    unknown_answer    today() or local_hour() was asked: use the _if_known form
+    moved             the application went to another address: list that one
+    noindex           the page asks not to be listed
+    not_set_up        configure_platform was not called on the first draw
+    html              a browser would make another page of the HTML: a <div> in
+                      a <p>, an <a> in an <a>, text directly in a <table>,
+                      changing text in a <textarea> (use its value)
+    ended             the program that draws the page broke off or was stopped:
+                      look for a component that draws itself without an end
+    answers_not_proved, incomplete   not expected: leave the page out and report
+                      it
+
+"NOT ONE page could be prerendered, each for the same reason (request_failed)"
+means that the backend runs and cannot answer.
+
+WHAT STOPS THE BUILD, always before frontend-built/ is touched:
+
+    "... does not name the platform's shared crate in [dependencies]"
+    "... compiles for the browser, but not for this machine"    (the compiler's
+                      errors follow; pre_render(off) on the page does not
+                      help, because it leaves out the page and not its code)
+    "... its program does not start through the platform"       (write
+                      codebrix_webplatform::launch(App);)
+    "The backend '...' ... ended before it answered", "... did not answer
+      within ..."     (its last lines follow)
+    "The backend ended (or: stopped answering) while the pages of ... were being
+      prerendered"
+    "The pages of ... cannot be prerendered, not one of them: ..."   (for
+                      example because index.html has no empty root element)
+    and what stops a build with a sitemap: a missing derive, the page class
+
+    public sealed class FrontendPreRenderingResult   // ...PreRendering, one
+    {                                                // for each application;
+                                                     // null when it is not
+                                                     // prerendered
+        IReadOnlyList<string> Pages;             // addresses, from the root
+        IReadOnlyList<FrontendSkippedPage> SkippedPages;
+        string ListFile;                         // full path; null when no page
+                                                 // was prerendered
+        long DocumentBytes;                      // all documents, uncompressed
+        FrontendCompressionResult Compression;
+        TimeSpan Elapsed;                        // drawing alone
+    }
+    public sealed class FrontendSkippedPage      // ToString(): "/x (not_found)"
+    { string Address; IReadOnlyList<FrontendSkipReason> Reasons; }
+    public sealed record FrontendSkipReason(string Code, string Text);
+
+    // a build that accepts no skipped page
+    if (built.PreRendering?.SkippedPages.Count > 0) { return 1; }
+
+IN THE BROWSER
+  - The page can be read at once. Until the attach, a moment after the
+    application has been loaded, buttons do nothing and links are ordinary
+    links.
+  - A FORM SENT BEFORE THE ATTACH is sent by the browser itself, as an HTML form
+    without an address is: the page is loaded again, with the contents of the
+    fields that have a `name` in its query. A page with a password field is
+    therefore not prerendered (password_field): mark its route pre_render(off).
+    For any other form whose fields should not reach the address, give its page
+    pre_render(off), or its fields no `name`.
+  - A picture that loaded or failed before the attach tells its onload or
+    onerror handler again; a handler may hear twice.
+  - THE FIELDS OF A FORM show their contents from the start. At the attach a
+    field whose content the application holds (value, checked, selected) gets
+    that content, and what a visitor typed or chose there before is replaced. A
+    field with only an initial_value (initial_checked, initial_selected) keeps
+    it. Either way the application has not heard of it: nothing that was done
+    before the attach is played back.
+  - The attach does not scroll the window: it stays where the visitor is, also
+    at a part of the page the address names (/prices#may).
+  - WHEN THE RULE IS BROKEN the application draws its page AFRESH IN PLACE, at
+    once and without a reload. The visitor sees a page that works; the console
+    has one warning:
+        The page was drawn afresh in place, not attached to as it arrived: ...
+    with the reason: another number of nodes, or another element, attribute or
+    text (the rule; also an id numbered in the order in which answers arrive);
+    elements or comments missing (a proxy that shortens HTML, an add-on of the
+    browser); kept drawing. PROXIES THAT STRIP HTML COMMENTS do this to every
+    page: switch that off.
+  - A page opened with a query for which it draws something else is drawn afresh
+    too.
+  - AN APPLICATION THAT STILL WAITS AFTER 30 SECONDS, for an answer or for a
+    piece of its code, and cannot finish its page without it, is not attached
+    yet and draws nothing. The page stays as it arrived, readable, its links
+    ordinary links; the console has one warning:
+        The application is not attached to this page yet: ...
+    The attach goes on when the answer or the piece is there. When it never
+    comes (a piece that cannot be downloaded), buttons do nothing until the
+    visitor opens the next page.
+  - The error "The application could not be attached to this page, and has been
+    stopped" means that nothing on it works: mark it pre_render(off).
+
+HOW IT IS SERVED. The documents are in _codebrix-prerendered/ in each
+application's folder of frontend-built/, under names no person can read; ask
+for the page's own address to see one (curl). The address alone decides,
+without its query; nothing of the visitor does. A page whose address holds an
+encoded slash is not prerendered.
+
+THE 404. Once a release build with RobotsTxt, Sitemap or PreRender on has
+recorded an application's route table, an address that is no page's is answered
+404, with the application's index.html, so that it shows its own not-found
+page. An address only the top-level catch-all route (/:..segments) takes counts
+as no page's; an application whose catch-all is a real page (a wiki) sets
+PlatformBackendOptions.TreatCatchAllRouteAsNotFound = false, one value for the
+whole site. A route that matches and has no content is answered 200.
+
+THE WEIGHT. A document holds the page's text once: the answers it was drawn
+from are in it as a block of data that points at that text. In it twice are
+very short strings, text shown in another form, the content of a textarea, and
+text put in through dangerous_inner_html; what the page does not show of an
+answer is in it too, so an endpoint that returns only what the page needs makes
+a lighter page. A drawing compiled into the application is in the document and
+in the WebAssembly. A prerendered application's WebAssembly is somewhat larger;
+one that is not prerendered pays nothing (a test that holds the main file to a
+budget needs a new one, once). There is no limit: pre_render(off) is for a page
+that is not worth it.
+
+VERY MANY PAGES need nothing else than few. They cost time in a release build
+(drawing and compressing), and disk in frontend-built/ and each copy of it. For
+daily work give the build program a switch of your own (PreRender =
+!args.Contains("--no-prerender")): such a build draws nothing and removes the
+documents of an earlier one, so publish after a build without the switch. Keep
+the documents out of the build output (THE BUILT FRONTEND FOLDER AND wwwroot/,
+PUBLISHING), and let the test below open some of the many pages.
+
+TESTING. A page drawn afresh in place looks right and passes ordinary tests. The
+CodeBrix.WebPlatform.PlayTest package's PrerenderCheck opens every prerendered
+page in a browser and fails when one was not attached to. The list it needs is
+written by the build, one address a line, only pages that were really
+prerendered:
+
+    frontend-built/_codebrix-prerendered/pages.txt            root application
+    frontend-built/<name>/_codebrix-prerendered/pages.txt     a named one
+
+    await PrerenderCheck.ExpectAttachedAsync(application,
+        PreRenderedPages.ReadList("backend/MyApp.Api/frontend-built",
+            FrontendApplication.Default));
+
+There is no file when no page was prerendered, and it is never served.
+
+
 CRATE BUNDLES
 =============
 
@@ -4051,8 +4889,9 @@ WRITING A PACKAGE THAT BRINGS A BUNDLE (the package author):
     name-version (what `cargo vendor --versioned-dirs` writes), as the
     platform's own are, so that no folder name can meet another crate's. A
     crate the platform carries is carried as the PLATFORM'S copy, byte for
-    byte (the platform's web-sys is patched - THE PLATFORM'S CRATES - so a
-    copy of crates.io's web-sys of the same version breaks the strict rule);
+    byte (the platform's web-sys, and any other crate its notices call
+    MODIFIED, differs from crates.io's - THE PLATFORM'S CRATES - so a copy of
+    crates.io's crate of the same version breaks the strict rule);
     the others as crates.io published them.
   * Its crates use a released web-sys declaration by naming the web-sys
     feature, never with a switch or bindings of their own. A maintainer tool
@@ -4149,6 +4988,9 @@ travels INSIDE the FrontendBuilder assembly; MaterializeAsync writes it out
         public const string TypesCrateName = "codebrix-webplatform-types";
         public const string TypesRustName  = "codebrix_webplatform_types";
         public const string TypesFolderName = "types";   // inside the crate's folder
+        public const string MacrosCrateName = "codebrix-webplatform-macros";
+        public const string MacrosRustName  = "codebrix_webplatform_macros";
+        public const string MacrosFolderName = "macros"; // inside the crate's folder
         public static IReadOnlyList<SharedRustFile> Files { get; }
         public static IReadOnlyList<string> ExtractTo(string directory);
     }
@@ -4178,13 +5020,35 @@ The crate depends on dioxus, reqwest, serde, serde_json, web-sys, js-sys,
 wasm-bindgen, wasm-bindgen-futures and futures-core, and on its own
 browser-free part, codebrix-webplatform-types (SharedRustCrate.TypesCrateName),
 a crate in the folder types/ inside its own that depends on serde only and
-holds the calendar date and the shared timeline; codebrix_webplatform::dates
-and codebrix_webplatform::timeline ARE that crate's modules (re-exported), so
-a frontend never names it. (reqwest has its `json` and `stream` features on.)
-The versions it names are
+holds the calendar date, the shared timeline and the wait for the attach of a
+prerendered page; codebrix_webplatform::dates, codebrix_webplatform::timeline
+and codebrix_webplatform::attach ARE that crate's modules (re-exported), so
+a frontend never names it. The derive macro codebrix_webplatform::Sitemap (see
+ROBOTS.TXT AND THE SITEMAP) comes from a third crate,
+codebrix-webplatform-macros (SharedRustCrate.MacrosCrateName), in the folder
+macros/ inside its own, because Rust allows macros of that kind in no other
+kind of crate; a frontend never names that one either. (reqwest has its `json`
+and `stream` features on.) The versions it names are
 the platform's: the application's frontend uses the same ones (one Cargo.lock
 resolves both). It switches on the web-sys features its own code needs; the
 frontend names only the ones ITS code uses.
+
+THE START
+
+    fn main() {
+        codebrix_webplatform::launch(App);
+    }
+
+    pub fn launch(app: fn() -> Element)
+
+In a browser launch is dioxus::launch and nothing else. An application whose
+pages are prerendered must start with it: it is compiled a second time, for the
+machine that builds the site, and there the same line draws a page and writes
+it. What main does before that line runs there too, so it must not need a
+browser (the browser helpers do not; keep anything else to the browser with
+#[cfg(target_arch = "wasm32")]). It takes the root component alone: contexts
+given to Dioxus's LaunchBuilder move into that component. An application that
+is not prerendered may start either way.
 
 THE ONE SET-UP CALL
 
@@ -4274,7 +5138,12 @@ WHAT THE CRATE PROVIDES (Rust)
         - it keeps note of the requests that change state while they are in
           flight (any of them may set or clear the session cookies: sign-in,
           sign-out, a refresh); the SignalR client waits for them before it
-          negotiates (see THE SESSION COOKIES under the SignalR client).
+          negotiates (see THE SESSION COOKIES under the SignalR client);
+        - on a prerendered page, until the application is attached to it: a
+          public GET read as JSON (or as nothing) that the page was drawn
+          from is answered by the page itself, without a request; a request
+          that needs sign-in or changes state waits for the attach; any
+          other is sent as always (see PRERENDERED PAGES, BEFORE THE ATTACH).
 
       What it is told comes from the one set-up call; it lands here as:
       pub struct ClientConfig {             // Default: everything None
@@ -4556,9 +5425,14 @@ WHAT THE CRATE PROVIDES (Rust)
       What every platform page needs from the browser, through web-sys /
       js-sys (no JavaScript):
       pub fn set_title(title: &str)      // document.title, only when it changes
+      pub fn set_document_classes(html: &str, body: &str)
+                                         // the class attributes of <html> and
+                                         // <body>, in place of what they have
       pub fn origin() -> String          // window.location.origin
       pub fn today() -> Date             // the local calendar date
+      pub fn today_if_known() -> Option<Date>
       pub fn local_hour() -> u32         // the local hour, 0-23
+      pub fn local_hour_if_known() -> Option<u32>
       pub fn local_time(instant: &str) -> String
                                          // "14:05" for an ISO-8601 instant in
                                          // the local zone; "" when not one
@@ -4573,6 +5447,22 @@ WHAT THE CRATE PROVIDES (Rust)
       pub fn capture_opened_query()      // keep location.search; FIRST in main
       pub fn opened_query() -> String    // "?view=north&stats", or ""
       pub fn opened_query_value(name: &str) -> Option<String>
+      pub async fn attached()            // once the application is live on a
+                                         // page that arrived already drawn;
+                                         // at once on any other page
+      pub fn attaching() -> bool         // not yet; for code that cannot wait
+      ON A PRERENDERED PAGE, until the application is attached to it, what only
+      a browser can answer stays open: sleep_ms and has_webgpu_adapter wait;
+      origin and local_time are empty and the _if_known functions None, and a
+      component that asked one of them while it was drawn is drawn again with
+      the answer; title and classes are set at that moment. today and
+      local_hour cannot say "not known": use the _if_known forms on such a
+      page. CODE OF YOUR OWN THAT ASKS THE BROWSER (the window's size, a media
+      query, storage) awaits attached() first, or asks attaching() and draws
+      its "not known" state. The whole rule is in PRERENDERED PAGES. On every
+      other page all of this is as if it were not there.
+      Outside a browser (a native test) no helper fails: what it would ask is
+      not known (today() is then 1 January 1970, local_hour() 0).
       THE QUERY THE PAGE WAS OPENED WITH: when the router starts, it replaces
       the browser's address with the route's own form whenever the two
       differ, so a route that declares no query LOSES the query string the
@@ -4580,7 +5470,7 @@ WHAT THE CRATE PROVIDES (Rust)
       the helpers above, and capture it before the router starts:
           fn main() {
               codebrix_webplatform::browser::capture_opened_query();
-              dioxus::launch(App);
+              codebrix_webplatform::launch(App);
           }
       THE PAGE TITLE: set it with browser::set_title (for example from a small
       PageTitle component each page renders), NOT with Dioxus's
@@ -5086,6 +5976,10 @@ serves all three with no change.
 
     use crate::generated::models::UserResponse;
 
+    fn main() {
+        codebrix_webplatform::launch(App);
+    }
+
     #[component]
     fn App() -> Element {
         // the one set-up call, generated from the backend: marker and refresh
@@ -5249,6 +6143,9 @@ PERFORMANCE TIPS
     compressed by default, which keeps a local build quick.
   * While working on one frontend application, build only that one
     (BuildAsync(name, ...)), in Debug, unsplit.
+  * Prerendering costs a second compile of the frontend, which is quick when
+    nothing changed, and a moment for each page. Lower PreRenderPagesAtOnce only
+    when the backend or its database cannot follow.
 
 
 COMMON PITFALLS TO AVOID
@@ -5651,6 +6548,90 @@ COMMON PITFALLS TO AVOID
   * Writing two exactly alike [assembly: WireFileSource] lines: the C#
     compiler keeps one. Two sources from one type need two names.
 
+  * "The routes of ... are not known to the build, and RobotsTxt needs them":
+    the route enum of that application lacks `Sitemap` beside `Routable`.
+    RobotsTxt needs it in every application of the build.
+
+  * Setting WebPlatformSitemap (or one of its three companions) in the backend's
+    project file, or in a build with several applications. They belong into the
+    BUILD PROGRAM's project file and are for one application; otherwise use the
+    C# options.
+
+  * A BaseUrl with a path ("https://www.example.com/portal/"). It is the address
+    of the site alone.
+
+  * Looking for robots.txt, the sitemap or prerendered pages after a debug
+    build or under ServeAsync. Release builds only.
+
+  * Dependency injection, IConfiguration or a running backend in the class that
+    implements ISitePages. The backend is not started for it: a public
+    constructor without parameters, and the class opens its data itself.
+
+  * Returning "https://www.example.com/articles/7" from ListPages: an address
+    starts at the site's root ("/articles/7"). Or one with a dot in its last
+    segment ("/articles/version-1.2"): the backend answers that as a file's. A
+    link inside the application opens such a page all the same, so the 404 shows
+    only when the page is reloaded or its address is opened: use an id or a slug
+    without dots in the route, also in a site without a sitemap.
+
+  * dioxus::launch(App) in an application with PreRender on: end main with
+    codebrix_webplatform::launch(App).
+
+  * Asking the browser while a page is drawn (web_sys::window(), the clock, a
+    stored preference) on a prerendered page: await browser::attached() first,
+    or use the _if_known helpers. The build then says `panic` or
+    `unknown_answer`, or the browser "The page was drawn afresh in place ...".
+
+  * Marking a page pre_render(off) because it does not compile for the build
+    machine ("... compiles for the browser, but not for this machine"). The
+    marking leaves out the page, not its code: put a module or crate of your own
+    that exists for WebAssembly only behind #[cfg(target_arch = "wasm32")], with
+    a stand-in.
+
+  * Writing a #[cfg(target_arch = "wasm32")] guard and a stand-in around the
+    audio engine, a game's canvas or a plot's canvas of the family's add-ins.
+    They compile for the build machine and draw their waiting state there: use
+    them directly, and give a canvas its `pending` element.
+
+  * use_signal(read_from_local_storage) on a prerendered page: visitors who have
+    changed the setting get the page drawn afresh. Start with the default and set
+    the signal after attached().await.
+
+  * Ids from a counter ("pattern-3") in parts of a prerendered page that wait for
+    answers of their own: the browser numbers them in another order, and the page
+    is drawn afresh. Make the id from the content.
+
+  * An endpoint for a part of a prerendered page that answers 404 when there is
+    nothing to show: the page is skipped (not_found). "There is none" is a 200.
+
+  * use_hook(browser::today_if_known) on a prerendered page. A kept value is not
+    asked again after the attach: ask in the component's body.
+
+  * Asking "who is signed in" through a public endpoint while the page is drawn:
+    the build machine's "nobody" becomes everybody's answer. Await
+    browser::attached() first.
+
+  * A style attribute on a prerendered page. The page is skipped
+    (inline_style); use a class.
+
+  * "NOT ONE page could be prerendered ... (request_failed)": the backend the
+    build starts runs in the Production environment, without development settings
+    and user secrets. Pass what it needs in BackendEnvironmentVariables, and
+    leave rate limits out of such a start (PlatformBackendStart
+    .IsForPreRendering).
+
+  * Expecting 200 for an unknown address, or for every address of a wiki, after
+    a release build with RobotsTxt, Sitemap or PreRender on: it is a real 404,
+    with the application in the body. A catch-all route that is a real page needs
+    TreatCatchAllRouteAsNotFound = false.
+
+  * Publishing after a build without PreRender (a switch for daily work):
+    frontend-built/ holds what the last build left, and that build removed the
+    documents.
+
+  * Relying on robots.txt to protect a page. It asks crawlers; [Authorize]
+    protects.
+
 WHAT THIS PACKAGE DOES NOT DO
 =============================
 
@@ -5685,6 +6666,9 @@ WHAT THIS PACKAGE DOES NOT DO
     views, gRPC or anything but attribute-routed controllers and typed hubs.
   * It does not read run-time configuration: conventional routes, global
     filters, serializer options and policies are invisible to it.
+  * It does not draw pages on the server while the site runs, and does not tell
+    crawlers from visitors: a prerendered page is made by the build and is the
+    same for everyone. Pages created later wait for the next release build.
   * It does not generate code in any language but Rust.
   * It does not use, need or talk to Node.js.
 
@@ -5700,6 +6684,10 @@ Core
     crate bundles       https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Core.Tests/Crates
     file sources (the file, the declaration, the registry)
                         https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Core.Tests/FileSources
+    the page class's addresses, route tables, prerendered pages
+                        https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Core.Tests/Pages
+                        https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Core.Tests/Routes
+                        https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Core.Tests/PreRendering
     an add-in's file source (its type in an assembly of its own, Core only)
                         https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.Tests.FileSourceAddIn
 
@@ -5740,7 +6728,15 @@ FrontendBuilder
     the platform's crates, the crate modes, the cargo configuration
                         https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.FrontendBuilder.Tests/Crates
 
+    robots.txt and the sitemap
+                        https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.FrontendBuilder.Tests/SiteFiles
+    a small whole site with prerendered pages: its backend (a page class, a
+    quiet start) and its frontend
+                        https://github.com/ellisnet/CodeBrix.WebPlatform/tree/main/tests/CodeBrix.WebPlatform.FrontendBuilder.Tests.SampleSite
+
 The shared Rust crate
+    the Sitemap derive on real route enums
+                        https://github.com/ellisnet/CodeBrix.WebPlatform/blob/main/src/CodeBrix.WebPlatform.FrontendBuilder/Rust/codebrix-webplatform/src/sitemap/tests.rs
     the SignalR client against the fake hub
                         https://github.com/ellisnet/CodeBrix.WebPlatform/blob/main/src/CodeBrix.WebPlatform.FrontendBuilder/Rust/codebrix-webplatform/src/signalr/tests.rs
 
@@ -5783,6 +6779,13 @@ QUICK REFERENCE CARD
                                       "public, max-age=31536000, immutable"
                                       (dx-hashed names) / "no-cache"
     o.StaticFileContentTypes[".toml"] = "application/toml";   // else 404
+    o.TreatCatchAllRouteAsNotFound    true: 404 where only /:..segments fits
+    if (!PlatformBackendStart.IsForPreRendering) { ... }   // migrations,
+                                      // workers, rate limits: not while the
+                                      // build prerenders pages
+    public sealed class SitePages : ISitePages   // the pages of dynamic routes,
+    { public IEnumerable<SitePage> ListPages() => ...; }   // for the sitemap
+                                      // and for prerendering
     o.CompressedFileTypes             [WireFile] types compressed
     o.AdditionalHubOrigins.Add("http://localhost:8080");  // dx serve, in
                                       // Development only
@@ -5854,6 +6857,12 @@ QUICK REFERENCE CARD
         "frontends/sales", WasmSplit = true });   // no Name: the site root
     names: a-z 0-9 -, letter first, no "app"/"api"/"assets", <= 40
     await frontend.ServeAsync("sales");  // one application by name
+    options.RobotsTxt = true; options.Sitemap = true;      // release builds;
+    options.BaseUrl = "https://www.example.com/";          // the site alone
+    options.PreRender = true;            // or per application (Sitemap too)
+    result.SiteFiles / .PreRendering.SkippedPages
+    frontend-built/[<name>/]_codebrix-prerendered/pages.txt   the prerendered
+                                         // pages: PreRenderedPages.ReadList
     splitting: dioxus feature "wasm-split" + WasmSplit = true;
                SuspenseBoundary around the Router; always wasm-opt
     crate bundles: the package's Register call BEFORE MaterializeAsync;
@@ -5882,12 +6891,21 @@ QUICK REFERENCE CARD
                 marker: never touched, the stale entries are reported with
                 the `cargo update --offline -p ...` command
     after MaterializeAsync: cargo check / test / build, offline by default
+    fn main() { codebrix_webplatform::launch(App); }
+                                    // dioxus::launch in the browser; an
+                                    // application that is prerendered needs it
+    #[derive(Clone, Debug, PartialEq, Routable, Sitemap)]     // route enum
+    #[sitemap(signed_in("/app"))]  #[pre_render(off("/lab"))]     on the enum
+    #[sitemap(include | leave_out | disallow)]  #[pre_render(off)]   on a route
     mod generated;
     use_hook(|| generated::configure_platform(on_refreshed, on_ended));
                                     // the ONE set-up call, first render
                                     // (codebrix_webplatform::configure inside)
     browser::set_title(..)          // never document::Title (CSP)
+    browser::set_document_classes(html, body)
     browser::local_hour() / local_time(instant) / today() / navigate(path)
+    on a page that may be prerendered: today_if_known(), local_hour_if_known(),
+        and attached().await (or attaching()) before asking the browser yourself
     signalr::session_ended() / session_started()   on sign-out / sign-in
     generated::api::<controller>::<action>(..).await -> ApiResult<T>
     generated::api::<controller>::<file>_bytes(..).await -> ApiResult<Vec<u8>>

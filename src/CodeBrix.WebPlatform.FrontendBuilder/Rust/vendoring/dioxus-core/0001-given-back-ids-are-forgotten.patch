@@ -1,0 +1,38 @@
+diff -ruN a/src/diff/node.rs b/src/diff/node.rs
+--- a/src/diff/node.rs
++++ b/src/diff/node.rs
+@@ -328,9 +328,14 @@
+                     to.remove_node(id);
+                 }
+                 dom.reclaim(id);
++                // CodeBrix change: the mount forgets an id that is given back, here and below. The nodes may
++                // only be moved to the background, and are taken away once more later; an id given back a
++                // second time could by then belong to another node, and would come to belong to two.
++                dom.set_mounted_root_node(mount, idx, ElementId::default());
+             } else {
+                 let id = dom.get_mounted_root_node(mount, idx);
+                 dom.reclaim(id);
++                dom.set_mounted_root_node(mount, idx, ElementId::default());
+             }
+         }
+     }
+@@ -383,7 +388,9 @@
+                         to.remove_node(id);
+                     }
+                 }
+-                dom.reclaim(id)
++                dom.reclaim(id);
++                // CodeBrix change: the mount forgets the id, which may not be given back a second time.
++                dom.set_mounted_dyn_node(mount, idx, usize::MAX);
+             }
+             Fragment(nodes) => {
+                 for node in &nodes[..nodes.len() - 1] {
+@@ -410,6 +417,8 @@
+                 dom.reclaim(new_id);
+                 next_id = Some(new_id);
+             }
++            // CodeBrix change: the mount forgets the id, which may not be given back a second time.
++            dom.set_mounted_dyn_attr(mount, idx, ElementId::default());
+         }
+     }
+ 

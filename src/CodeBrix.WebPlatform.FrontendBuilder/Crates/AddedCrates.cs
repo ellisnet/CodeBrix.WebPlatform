@@ -147,6 +147,7 @@ internal static class AddedCrates
         text.Append("[patch.crates-io]\n");
         text.Append(SharedRustCrate.CrateName).Append(" = { path = \"").Append(shared).Append("\" }\n");
         text.Append(SharedRustCrate.TypesCrateName).Append(" = { path = \"").Append(shared).Append('/').Append(SharedRustCrate.TypesFolderName).Append("\" }\n");
+        text.Append(SharedRustCrate.MacrosCrateName).Append(" = { path = \"").Append(shared).Append('/').Append(SharedRustCrate.MacrosFolderName).Append("\" }\n");
     }
 
     /// <summary>A full path as a TOML string's content: forward slashes, which cargo reads on every system, and a quote escaped.</summary>

@@ -481,6 +481,9 @@ fn App() -> Element {
 - The family's Rust convention: a `//!` comment at the top of every module
   saying what it is, and 0 warnings from `cargo check --target
   wasm32-unknown-unknown`.
+- `codebrix_webplatform::launch(App)` is the same start in a browser, and the
+  one an application with prerendered pages needs ("Start the frontend so that
+  the build machine can run it" in BLUEPRINTS-PrerenderedPages.md).
 
 **See also.** "Start the frontend with one root component that sets the
 platform up first" (the set-up call with session hooks); "Report a panic on

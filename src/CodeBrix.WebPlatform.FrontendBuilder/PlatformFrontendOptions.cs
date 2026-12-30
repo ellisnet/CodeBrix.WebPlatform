@@ -104,9 +104,152 @@ public sealed class PlatformFrontendOptions
     public int? SharedChunkLimit { get; set; }
 
     /// <summary>
+    /// Whether a release build writes a <c>robots.txt</c> for the site into the built frontend
+    /// folder: it allows everything, except what the applications' route enums mark
+    /// (<c>#[sitemap(..)]</c>), and names the sitemap when there is one (<see cref="Sitemap"/>).
+    /// <c>null</c> (the default) and <c>false</c>: off, no file is written; one of the
+    /// developer's own in the backend's <c>wwwroot</c> is served as always. It acts in release
+    /// builds only (<see cref="FrontendConfiguration.Release"/>), never in a debug build or
+    /// <see cref="PlatformFrontend.ServeAsync(string, System.Threading.CancellationToken)"/>. A
+    /// site has one <c>robots.txt</c>, so there is no setting per application, and the route enum
+    /// of EVERY application must derive <c>Sitemap</c>; the build stops when one does not. It
+    /// needs no <see cref="BaseUrl"/>.
+    /// <para>
+    /// A build with one frontend application may set this, <see cref="Sitemap"/>,
+    /// <see cref="BaseUrl"/> and <see cref="PreRender"/> in the build program's project file
+    /// instead: the properties <c>WebPlatformRobotsTxt</c>, <c>WebPlatformSitemap</c>,
+    /// <c>WebPlatformBaseUrl</c> and <c>WebPlatformPreRender</c>. A value set here comes first (the
+    /// build says so when the two differ). In a build with several applications the project
+    /// file's values are ignored, with a warning for each.
+    /// </para>
+    /// </summary>
+    public bool? RobotsTxt { get; set; }
+
+    /// <summary>
+    /// Whether a release build writes a sitemap (<c>/sitemap.xml</c> and the files it names) with
+    /// the public pages of the applications: those of their route enums, less what the markings
+    /// leave out. Which pages a route with a dynamic segment has (<c>/sources/:id</c>) is asked of
+    /// the backend's class that implements <see cref="Core.Pages.ISitePages"/>; the build names
+    /// the routes of which none is known. <c>null</c> (the default) and <c>false</c>: off. It needs <see cref="BaseUrl"/>,
+    /// and the route enum of every application it is on for must derive <c>Sitemap</c>; the build
+    /// stops when either is missing. With several applications (<see cref="Applications"/>) this
+    /// is the value of every application that sets none of its own. It acts in release builds
+    /// only (<see cref="FrontendConfiguration.Release"/>), never in a debug build or
+    /// <see cref="PlatformFrontend.ServeAsync(string, System.Threading.CancellationToken)"/>. The
+    /// project-file property is <c>WebPlatformSitemap</c> (see <see cref="RobotsTxt"/>).
+    /// </summary>
+    public bool? Sitemap { get; set; }
+
+    /// <summary>
+    /// The public address of the site, for example <c>https://www.example.com/</c>: what the
+    /// complete addresses in a sitemap start with. <c>null</c> (the default) or blank: not given.
+    /// Required when <see cref="Sitemap"/> is on for any application. <c>http</c> or <c>https</c>,
+    /// the host and an optional port, with or without a slash at the end; a path, a query, a
+    /// fragment, a user name or a password is refused, because crawlers read <c>robots.txt</c> at
+    /// the root of a host only. A release build stops before dx is started when a value breaks
+    /// that rule, also when no feature needs it, and when a required one is missing. It is used in
+    /// release builds only (<see cref="FrontendConfiguration.Release"/>); a debug build only says
+    /// what is wrong. The project-file property is <c>WebPlatformBaseUrl</c> (see
+    /// <see cref="RobotsTxt"/>).
+    /// </summary>
+    public string BaseUrl { get; set; }
+
+    /// <summary>
+    /// Whether a release build prerenders the applications' public pages: the HTML the backend
+    /// sends for an address then holds the page's text, and the application attaches to it in the
+    /// browser. The pages are those of the route enums, and for a route with a dynamic segment
+    /// those the backend's <see cref="Core.Pages.ISitePages"/> class lists, as for
+    /// <see cref="Sitemap"/>. <c>null</c> (the default) and <c>false</c>: off, every address is
+    /// answered with the application's empty page. The route enum of every application it is on for
+    /// must derive <c>Sitemap</c>; the build stops when one does not. With several applications
+    /// (<see cref="Applications"/>) this is the value of every application that sets none of its
+    /// own. It acts in release builds only (<see cref="FrontendConfiguration.Release"/>), never in
+    /// a debug build or <see cref="PlatformFrontend.ServeAsync(string, System.Threading.CancellationToken)"/>.
+    /// The project-file property is <c>WebPlatformPreRender</c> (see <see cref="RobotsTxt"/>).
+    /// <para>
+    /// The build then compiles such a frontend a second time, for the machine it runs on, and lets
+    /// that program draw the pages: the application must start with
+    /// <c>codebrix_webplatform::launch(App)</c>, and its code must compile without a browser. For
+    /// the pages' data the build starts the application's own backend
+    /// (<see cref="BackendProjectPath"/> or <see cref="BackendAssemblyPath"/>) on a port of this
+    /// machine, and stops it afterwards; whatever the backend needs to answer, such as a database,
+    /// must be there. What an ordinary start does besides, the backend's program leaves out by
+    /// asking <c>PlatformBackendStart.IsForPreRendering</c>. A page that cannot be prerendered is
+    /// reported and left as it is without prerendering, and the build succeeds
+    /// (<see cref="FrontendBuildResult.PreRendering"/>); a frontend that does not compile or start
+    /// for this machine, or a backend that does not run, stops the build. Nothing is prerendered in
+    /// a build without a backend project folder.
+    /// See also <see cref="PreRenderPagesAtOnce"/>, <see cref="PreRenderPageTimeLimit"/>,
+    /// <see cref="BackendStartTimeLimit"/> and <see cref="BackendEnvironmentVariables"/>.
+    /// </para>
+    /// </summary>
+    public bool? PreRender { get; set; }
+
+    /// <summary>The most pages drawn at the same time while <see cref="PreRenderPagesAtOnce"/> is not set, however many processors the machine has.</summary>
+    public const int MostPreRenderPagesAtOnce = 16;
+
+    /// <summary>
+    /// How many pages a build prerenders at the same time (<see cref="PreRender"/>); each is drawn
+    /// by a process of its own. <c>null</c> (the default): as many as the machine has processors,
+    /// and at most <see cref="MostPreRenderPagesAtOnce"/>. At least 1. Lower it when the backend,
+    /// or the database behind it, cannot answer so many pages at once.
+    /// </summary>
+    public int? PreRenderPagesAtOnce { get; set; }
+
+    /// <summary>The default of <see cref="PreRenderPageTimeLimit"/>: 30 seconds.</summary>
+    public static readonly TimeSpan DefaultPreRenderPageTimeLimit = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long one page may take to come to rest while it is prerendered (<see cref="PreRender"/>),
+    /// its requests to the backend among it. A page that takes longer is not prerendered, and the
+    /// build says so. A page that keeps drawing without waiting for an answer is given up after a
+    /// third of it. Whole seconds, from one second to one hour;
+    /// <see cref="DefaultPreRenderPageTimeLimit"/> by default.
+    /// </summary>
+    public TimeSpan PreRenderPageTimeLimit { get; set; } = DefaultPreRenderPageTimeLimit;
+
+    /// <summary>The default of <see cref="BackendStartTimeLimit"/>: one minute.</summary>
+    public static readonly TimeSpan DefaultBackendStartTimeLimit = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// How long the backend may take to answer after a build has started it for the pages'
+    /// data (<see cref="PreRender"/>), before the build stops it and fails.
+    /// <see cref="DefaultBackendStartTimeLimit"/> by default;
+    /// <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> for no limit.
+    /// </summary>
+    public TimeSpan BackendStartTimeLimit { get; set; } = DefaultBackendStartTimeLimit;
+
+    /// <summary>
+    /// Environment variables for the backend when a release build runs code of it: when it
+    /// starts the backend for the pages' data (<see cref="PreRender"/>), and when it asks the
+    /// backend's <see cref="Core.Pages.ISitePages"/> class. They are added to the environment of
+    /// the build program, which the backend gets as well. Empty by default: the backend then runs
+    /// in ASP.NET Core's <c>Production</c> environment unless the build program's own environment
+    /// says otherwise. Typical entries are <c>ASPNETCORE_ENVIRONMENT</c> and connection strings
+    /// (<c>ConnectionStrings__Main</c>). What the build itself says to the backend, its address
+    /// above all, cannot be changed here. The values are never written to <see cref="Output"/>.
+    /// </summary>
+    public IDictionary<string, string> BackendEnvironmentVariables { get; } = new Dictionary<string, string>();
+
+    /// <summary>The default of <see cref="SitePagesTimeLimit"/>: five minutes.</summary>
+    public static readonly TimeSpan DefaultSitePagesTimeLimit = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How long the backend's class that lists the site's pages (<see cref="Core.Pages.ISitePages"/>)
+    /// may take, before the build stops it and fails. A release build with <see cref="Sitemap"/>
+    /// or <see cref="PreRender"/> on asks it once. <see cref="DefaultSitePagesTimeLimit"/> by
+    /// default; <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> for no limit. It is there
+    /// for a class that waits for something that never comes, such as a database that does not
+    /// answer.
+    /// </summary>
+    public TimeSpan SitePagesTimeLimit { get; set; } = DefaultSitePagesTimeLimit;
+
+    /// <summary>
     /// The backend's project file (<c>.csproj</c>). When it is set,
     /// <see cref="PlatformFrontend.MaterializeAsync"/> builds it in the Release configuration
-    /// before reading it.
+    /// before reading it, and so does a release build of the frontend that asks the backend for
+    /// the pages of the site (<see cref="Sitemap"/>, <see cref="PreRender"/>). A release build
+    /// that prerenders pages starts what it has just built, in the project's folder.
     /// </summary>
     public string BackendProjectPath { get; set; }
 
@@ -114,7 +257,10 @@ public sealed class PlatformFrontendOptions
     /// The compiled backend assembly that the client code is generated from, for example
     /// <c>backend/MyApp.Api/bin/Release/net10.0/MyApp.Api.dll</c>. When it is not set, the
     /// assembly the Release build of <see cref="BackendProjectPath"/> produces is used. Set only
-    /// this (and not the project) to read an assembly that is already built.
+    /// this (and not the project) to read an assembly that is already built; it is then taken as it
+    /// is, however old. When the build asks the backend for the pages of the site
+    /// (<see cref="Sitemap"/>, <see cref="PreRender"/>), the backend's other files must be beside
+    /// it, as its own build leaves them.
     /// </summary>
     public string BackendAssemblyPath { get; set; }
 

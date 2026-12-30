@@ -1,3 +1,11 @@
+// ===============================================================================================
+// NOTICE OF CHANGE (Apache License, Version 2.0, section 4(b)): this file is MODIFIED from the
+// crates.io release of dioxus-core 0.7.10 by the CodeBrix.WebPlatform project. Each changed place
+// carries a comment that starts with "CodeBrix change:".
+// Every change to the crate, with its reason, is recorded in the CodeBrix.WebPlatform repository
+// (https://github.com/ellisnet/CodeBrix.WebPlatform), in
+// src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/dioxus-core.
+// ===============================================================================================
 use crate::innerlude::MountId;
 use crate::{Attribute, AttributeValue, DynamicNode::*};
 use crate::{VNode, VirtualDom, WriteMutations};
@@ -209,6 +217,29 @@ impl VNode {
         last
     }
 
+    // CodeBrix change: new, for the scope and the suspense boundary that are drawn again.
+    /// Whether this node is on the page now: its first element, text or placeholder has an id. A node that
+    /// was created or moved behind a suspense fallback has none.
+    pub(crate) fn is_on_page(&self, dom: &VirtualDom) -> bool {
+        let mount_id = self.mount.get();
+        if !mount_id.mounted() {
+            return false;
+        }
+        match self.get_dynamic_root_node_and_id(0) {
+            None => dom.get_mounted_root_node(mount_id, 0) != ElementId::default(),
+            Some((idx, Placeholder(_) | Text(_))) => {
+                dom.get_mounted_dyn_node(mount_id, idx) != usize::MAX
+            }
+            Some((_, Fragment(children))) => {
+                children.first().is_some_and(|child| child.is_on_page(dom))
+            }
+            Some((idx, Component(_))) => dom
+                .get_scope(ScopeId(dom.get_mounted_dyn_node(mount_id, idx)))
+                .and_then(|scope| scope.try_root_node())
+                .is_some_and(|node| node.is_on_page(dom)),
+        }
+    }
+
     /// Diff the two text nodes
     ///
     /// This just sets the text of the node if it's different.
@@ -328,9 +359,14 @@ impl VNode {
                     to.remove_node(id);
                 }
                 dom.reclaim(id);
+                // CodeBrix change: the mount forgets an id that is given back, here and below. The nodes may
+                // only be moved to the background, and are taken away once more later; an id given back a
+                // second time could by then belong to another node, and would come to belong to two.
+                dom.set_mounted_root_node(mount, idx, ElementId::default());
             } else {
                 let id = dom.get_mounted_root_node(mount, idx);
                 dom.reclaim(id);
+                dom.set_mounted_root_node(mount, idx, ElementId::default());
             }
         }
     }
@@ -383,7 +419,9 @@ impl VNode {
                         to.remove_node(id);
                     }
                 }
-                dom.reclaim(id)
+                dom.reclaim(id);
+                // CodeBrix change: the mount forgets the id, which may not be given back a second time.
+                dom.set_mounted_dyn_node(mount, idx, usize::MAX);
             }
             Fragment(nodes) => {
                 for node in &nodes[..nodes.len() - 1] {
@@ -410,6 +448,8 @@ impl VNode {
                 dom.reclaim(new_id);
                 next_id = Some(new_id);
             }
+            // CodeBrix change: the mount forgets the id, which may not be given back a second time.
+            dom.set_mounted_dyn_attr(mount, idx, ElementId::default());
         }
     }
 

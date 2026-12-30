@@ -647,9 +647,10 @@ mod tests {
 **Watch for.**
 - `codebrix_webplatform::signalr::testing` exists in native builds only, not
   in the wasm32 build.
-- Anything that calls `web_sys` (the `platform` module, `browser::today()`)
-  is kept out of the tested functions; they take the value instead (a `today:
-  Date` parameter, an hour for the greeting).
+- Anything that calls `web_sys` (the `platform` module) panics outside a
+  browser, and `browser::today()` has no date to give there (it answers
+  1 January 1970), so both are kept out of the tested functions; they take the
+  value instead (a `today: Date` parameter, an hour for the greeting).
 
 **See also.** "Test hub handling natively with the fake hub"; "Test the
 generated contract's JSON shape natively".

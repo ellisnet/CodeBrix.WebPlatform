@@ -2,6 +2,7 @@ using System.Linq;
 using CodeBrix.WebPlatform.Backend.Internal;
 using CodeBrix.WebPlatform.Backend.Tests.Helpers;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.Core.PreRendering;
 using Microsoft.Extensions.FileProviders;
 using SilverAssertions;
 using Xunit;
@@ -151,5 +152,33 @@ public class ManifestHidingFileProviderTests
         info.Exists.Should().Be(expected);
         names.Should().NotContain(".gitignore");
         names.Should().Contain("index.html");
+    }
+
+    [Fact]
+    public void the_prerendered_pages_are_not_found_and_not_listed_unless_the_provider_is_made_to_show_them()
+    {
+        //Arrange
+        using var root = new TempWebRoot();
+        root.WriteBuiltFrontend(FrontendApplicationSet.FromNames(new[] { null, "sales" }));
+        root.WritePreRendered(FrontendApplication.Default, "/");
+        root.WritePreRendered(FrontendApplication.Named("sales"), "/", copies: true);
+        using var physical = new PhysicalFileProvider(root.BuiltPath);
+        var hiding = new ManifestHidingFileProvider(physical, root.BuiltPath);
+        var showing = new ManifestHidingFileProvider(physical, root.BuiltPath, hidePreRenderedPages: false);
+        var page = "/" + PreRenderedPages.GetFile(FrontendApplication.Named("sales"), "/");
+
+        //Act
+        var names = hiding.GetDirectoryContents("/").Concat(hiding.GetDirectoryContents("/sales")).Select(f => f.Name).ToArray();
+
+        //Assert
+        hiding.GetFileInfo(page).Exists.Should().BeFalse();
+        hiding.GetFileInfo(page + ".br").Exists.Should().BeFalse();
+        hiding.GetDirectoryContents("/sales/" + PreRenderedPages.FolderName).Exists.Should().BeFalse();
+        names.Should().Contain("sales");
+        names.Should().NotContain(PreRenderedPages.FolderName);
+        showing.GetFileInfo(page).Exists.Should().BeTrue();
+        showing.GetFileInfo(page + ".br").Exists.Should().BeFalse();
+        showing.GetCopy(page, ".br").Exists.Should().BeTrue();
+        showing.GetFileInfo("/" + FrontendManifest.FileName).Exists.Should().BeFalse();
     }
 }

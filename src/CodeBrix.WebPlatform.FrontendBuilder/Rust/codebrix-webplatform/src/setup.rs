@@ -12,6 +12,7 @@ use std::rc::Rc;
 use serde::de::DeserializeOwned;
 
 use crate::api::client::{self, ClientConfig, REQUEST_MARKER_HEADER};
+use crate::prerender;
 use crate::signalr::{self, SignalRConfig};
 
 /// Everything the platform's clients need to know about an application and its backend.
@@ -43,12 +44,17 @@ pub struct PlatformConfig {
 /// application's hooks and hub handlers run in. A frontend normally calls the generated
 /// `configure_platform`, which fills in what the backend declares and calls this.
 ///
+/// On a page that arrived already drawn (a prerendered one) this call also starts the crate's part
+/// in attaching the application to it, which is why it has to come on the first render, before
+/// anything else of the application is drawn.
+///
 /// - The REST client sends the marker on state-changing requests, renews an expired session at
 ///   the refresh path (one refresh, shared by every request waiting on it) and calls the hooks.
 /// - The SignalR client renews an expired session for a hub that needs sign-in through the same
 ///   shared refresh, so REST calls and hubs never refresh at the same time, and sends the marker
 ///   with every negotiate request (the hubs of a platform backend live under its API path).
 pub fn configure(config: PlatformConfig) {
+    prerender::start();
     let PlatformConfig { request_marker, session_refresh_path, on_session_refreshed, on_session_ended } = config;
     let refreshes = session_refresh_path.is_some();
     client::configure(ClientConfig {

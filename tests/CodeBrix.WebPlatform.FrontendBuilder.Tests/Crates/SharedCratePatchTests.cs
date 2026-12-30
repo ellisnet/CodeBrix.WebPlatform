@@ -30,7 +30,7 @@ public class SharedCratePatchTests
         return run.Output;
     }
 
-    /// <summary>Materializes a frontend, then puts stand-ins of the shared crate and its types crate where they were written.</summary>
+    /// <summary>Materializes a frontend, then puts stand-ins of the shared crate and the crates inside it where they were written.</summary>
     private static async Task<PlatformFrontendOptions> MaterializeWithStandInsAsync(TempFolder folder, string frontendDependencies, string frontendSource)
     {
         VendoredCrates.WritePlatformArchive(folder, Keep);
@@ -45,12 +45,16 @@ public class SharedCratePatchTests
         Directory.Delete(shared, recursive: true);
         folder.Write($"frontend/platform/{SharedRustCrate.CrateName}/Cargo.toml",
             $"[package]\nname = \"{SharedRustCrate.CrateName}\"\nversion = \"1.0.0\"\nedition = \"2021\"\n\n[dependencies]\n"
-            + $"{SharedRustCrate.TypesCrateName} = {{ path = \"{SharedRustCrate.TypesFolderName}\" }}\nkeep = \"2\"\n");
+            + $"{SharedRustCrate.TypesCrateName} = {{ path = \"{SharedRustCrate.TypesFolderName}\" }}\n"
+            + $"{SharedRustCrate.MacrosCrateName} = {{ path = \"{SharedRustCrate.MacrosFolderName}\" }}\nkeep = \"2\"\n");
         folder.Write($"frontend/platform/{SharedRustCrate.CrateName}/src/lib.rs",
             $"pub use {SharedRustCrate.TypesRustName}::dates;\npub struct Marker;\npub fn keep_version() -> &'static str {{ keep::version() }}\n");
         folder.Write($"frontend/platform/{SharedRustCrate.CrateName}/{SharedRustCrate.TypesFolderName}/Cargo.toml",
             $"[package]\nname = \"{SharedRustCrate.TypesCrateName}\"\nversion = \"1.0.0\"\nedition = \"2021\"\n");
         folder.Write($"frontend/platform/{SharedRustCrate.CrateName}/{SharedRustCrate.TypesFolderName}/src/lib.rs", "pub mod dates { pub struct Date; }\n");
+        folder.Write($"frontend/platform/{SharedRustCrate.CrateName}/{SharedRustCrate.MacrosFolderName}/Cargo.toml",
+            $"[package]\nname = \"{SharedRustCrate.MacrosCrateName}\"\nversion = \"1.0.0\"\nedition = \"2021\"\n\n[lib]\nproc-macro = true\n");
+        folder.Write($"frontend/platform/{SharedRustCrate.CrateName}/{SharedRustCrate.MacrosFolderName}/src/lib.rs", string.Empty);
         return options;
     }
 
@@ -99,7 +103,7 @@ public class SharedCratePatchTests
         output.Should().NotContain("patch", "cargo says nothing about a patch it did not need");
         var lockFile = File.ReadAllText(folder.Combine("frontend/Cargo.lock"));
         lockFile.Should().NotContain("[[patch.unused]]");
-        lockFile.Should().Contain($"name = \"{SharedRustCrate.CrateName}\"\nversion = \"1.0.0\"\ndependencies = [\n \"{SharedRustCrate.TypesCrateName}\",\n \"keep\",\n]");
+        lockFile.Should().Contain($"name = \"{SharedRustCrate.CrateName}\"\nversion = \"1.0.0\"\ndependencies = [\n \"{SharedRustCrate.MacrosCrateName}\",\n \"{SharedRustCrate.TypesCrateName}\",\n \"keep\",\n]");
         File.ReadAllText(options.CargoConfigurationFile).Should().Contain("[patch.crates-io]\n");
     }
 }

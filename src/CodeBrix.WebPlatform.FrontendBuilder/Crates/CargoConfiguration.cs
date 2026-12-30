@@ -11,9 +11,9 @@ namespace CodeBrix.WebPlatform.FrontendBuilder.Crates;
 /// frontend (<c>.cargo/config.toml</c>): for <see cref="CrateMode.PlatformCratesOnly"/> it
 /// replaces crates.io with the materialized vendor folder and switches cargo to offline mode -
 /// in BOTH crate modes (for <see cref="CrateMode.ApplicationAddsCrates"/> the folder also holds
-/// the crates the frontend adds; see <see cref="AddedCrates"/>). In both modes it patches the shared crate's two package names
-/// (<see cref="SharedRustCrate.CrateName"/>, <see cref="SharedRustCrate.TypesCrateName"/>) to the
-/// frontend's own copies, so that a path crate of the application's own can name them by version
+/// the crates the frontend adds; see <see cref="AddedCrates"/>). In both modes it patches the shared crate's package names
+/// (<see cref="SharedRustCrate.CrateName"/>, <see cref="SharedRustCrate.TypesCrateName"/>,
+/// <see cref="SharedRustCrate.MacrosCrateName"/>) to the frontend's own copies, so that a path crate of the application's own can name them by version
 /// and gets the very crates the frontend compiles in. The file is build output.
 /// </summary>
 internal static class CargoConfiguration
@@ -93,11 +93,13 @@ internal static class CargoConfiguration
     {
         text.Append('\n');
         text.Append("# The platform's shared crate by NAME: a path crate of the application's own that names\n");
-        text.Append("# ").Append(SharedRustCrate.CrateName).Append(" or ").Append(SharedRustCrate.TypesCrateName).Append(" by version gets this frontend's own copy, the\n");
-        text.Append("# crate the frontend compiles in, so that their types are the same.\n");
+        text.Append("# ").Append(SharedRustCrate.CrateName).Append(" (or its ").Append(SharedRustCrate.TypesCrateName).Append(" or ").Append(SharedRustCrate.MacrosCrateName).Append(") by\n");
+        text.Append("# version gets this frontend's own copy, the crate the frontend compiles in, so that their types\n");
+        text.Append("# are the same.\n");
         text.Append("[patch.crates-io]\n");
         text.Append(SharedRustCrate.CrateName).Append(" = { path = \"").Append(SharedCratePath).Append("\" }\n");
         text.Append(SharedRustCrate.TypesCrateName).Append(" = { path = \"").Append(SharedCratePath).Append('/').Append(SharedRustCrate.TypesFolderName).Append("\" }\n");
+        text.Append(SharedRustCrate.MacrosCrateName).Append(" = { path = \"").Append(SharedCratePath).Append('/').Append(SharedRustCrate.MacrosFolderName).Append("\" }\n");
     }
 
     /// <summary>The shared crate's folder relative to the frontend folder (the fixed layout's <c>platform/codebrix-webplatform</c>).</summary>

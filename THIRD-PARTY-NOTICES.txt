@@ -106,9 +106,10 @@ The platform's Rust crates - carried by CodeBrix.WebPlatform.FrontendBuilder
             src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendor.
   What:     every crate a platform frontend may use without adding crates of
             its own (dioxus, reqwest, serde, serde_json, web-sys, js-sys,
-            wasm-bindgen, roxmltree, flate2 and the crates they depend on),
-            each EXACTLY as crates.io published it, unmodified, with its own
-            license files - with ONE exception, web-sys (next).
+            wasm-bindgen, roxmltree, flate2, dioxus-ssr and the crates they
+            depend on), each EXACTLY as crates.io published it, unmodified,
+            with its own license files - except the crates named MODIFIED
+            next.
   web-sys:  MODIFIED. In its binding files (src/features/gen_*.rs), lines
             `#[cfg(web_sys_unstable_apis)]` were removed in front of the
             declarations that only add to the crate; nothing else was
@@ -133,6 +134,45 @@ The platform's Rust crates - carried by CodeBrix.WebPlatform.FrontendBuilder
             line, and of every such line kept with its reason, is in this
             repository, src/CodeBrix.WebPlatform.FrontendBuilder/Rust/
             vendoring/web-sys/RELEASE-RECORD.txt.
+  dioxus-core:  MODIFIED by the numbered patches in this repository's
+            src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/dioxus-core
+            (PATCH-NOTES.txt there): the id of a node that is taken off the page
+            is given back once only, and what is behind a suspense fallback
+            writes nothing to the page.
+            Offered under "MIT OR Apache-2.0"; the license ELECTED for it is
+            Apache-2.0, and the conditions of its section 4 are met so: 4(a)
+            the crates.io release carries no license file, so the license text
+            was put into the crate (LICENSE-APACHE), and the generated notices
+            reproduce it; 4(b) every modified or added file begins with a
+            notice of the change; 4(c) no copyright, patent, trademark or
+            attribution notice was taken out; 4(d) the crates.io release ships
+            no NOTICE file.
+  dioxus-web:  MODIFIED by the numbered patches in this repository's
+            src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/dioxus-web
+            (PATCH-NOTES.txt there): a cargo feature, `attach`, off by default, was
+            added, with which an application takes over a page that arrived with
+            its HTML instead of drawing it again.
+            Offered under "MIT OR Apache-2.0"; the license ELECTED for it is
+            Apache-2.0, and the conditions of its section 4 are met so: 4(a)
+            the crates.io release carries no license file, so the license text
+            was put into the crate (LICENSE-APACHE), and the generated notices
+            reproduce it; 4(b) every modified or added file begins with a
+            notice of the change; 4(c) no copyright, patent, trademark or
+            attribution notice was taken out; 4(d) the crates.io release ships
+            no NOTICE file.
+  wasm-splitter:  MODIFIED by the numbered patches in this repository's
+            src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/wasm-splitter
+            (PATCH-NOTES.txt there): a lazily loaded function that is resolved
+            already is called as the Rust function it is, and the crate tells
+            how many split modules are being loaded.
+            Offered under "MIT OR Apache-2.0"; the license ELECTED for it is
+            Apache-2.0, and the conditions of its section 4 are met so: 4(a)
+            the crates.io release carries no license file, so the license text
+            was put into the crate (LICENSE-APACHE), and the generated notices
+            reproduce it; 4(b) every modified or added file begins with a
+            notice of the change; 4(c) no copyright, patent, trademark or
+            attribution notice was taken out; 4(d) the crates.io release ships
+            no NOTICE file.
   Licenses: each crate keeps its own permissive license (Apache-2.0, MIT,
             BSD, Unicode and the like; many offer a choice, such as "MIT OR
             Apache-2.0"), within the licence allowlist the repository's
@@ -163,15 +203,21 @@ dx - the Dioxus CLI, MODIFIED - carried by the host-tools packages
             (https://github.com/DioxusLabs/dioxus)
   License:  MIT OR Apache-2.0; used under Apache-2.0 (LICENSE-Dioxus.txt
             beside the program)
-  Changes:  MODIFIED by this repository's six patches
+  Changes:  MODIFIED by this repository's patches
             (tools/dx-native-tools/vendoring/dioxus-cli, described in
             PATCH-NOTES.txt there; each changed place in the source carries a
             comment that starts "CodeBrix change:"): the image encoders
             without imagequant and mozjpeg; the libgit2-sys stand-in (below);
             web builds without esbuild; the regenerated lock file; no
             prebuilt OpenSSL archive; DX_SKIP_WASM_OPT, an unshrunk release
-            build on request. Built from tools/dx-native-tools/sources/
-            dioxus-cli.
+            build on request; Tailwind's output in assets/generated/;
+            asset addresses at the site root; and, for bundle splitting, a
+            stand-in loader for unsplit builds, shared chunks on request, the
+            release glue without --debug, files named after their pieces, and
+            the bundle splitter wasm-split-cli 0.7.10 (MIT OR Apache-2.0, used
+            under Apache-2.0), itself MODIFIED by the patches in
+            tools/dx-native-tools/vendoring/wasm-split-cli. Built from
+            tools/dx-native-tools/sources/dioxus-cli and wasm-split-cli.
   libgit2:  dx LINKS libgit2 (GPL-2.0 with a linking exception)
             DYNAMICALLY, as a shared library that the operating system loads
             when dx starts. No libgit2 code is compiled into dx, and libgit2

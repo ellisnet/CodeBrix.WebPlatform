@@ -27,6 +27,12 @@ public class SharedRustCrateTests
         paths.Should().Contain("types/Cargo.toml");
         paths.Should().Contain("types/src/lib.rs");
         paths.Should().Contain("types/src/dates.rs");
+        paths.Should().Contain("types/src/attach.rs");
+        paths.Should().Contain("macros/Cargo.toml");
+        paths.Should().Contain("macros/src/lib.rs");
+        paths.Should().Contain("src/sitemap/mod.rs");
+        paths.Should().Contain("src/prerender/mod.rs");
+        paths.Should().Contain("src/prerender/off.rs");
         paths.Should().NotContain("src/dates.rs");
         paths.Should().Contain("src/query.rs");
         paths.Should().Contain("src/app_runtime.rs");
@@ -45,7 +51,8 @@ public class SharedRustCrateTests
 
         //Assert
         paths.Should().NotContain("Cargo.lock");
-        paths.Where(p => p.StartsWith("target/", StringComparison.Ordinal)).Should().BeEmpty();
+        paths.Where(p => p.Split('/').Contains("target")).Should().BeEmpty();
+        paths.Where(p => p.EndsWith("/Cargo.lock", StringComparison.Ordinal)).Should().BeEmpty();
         paths.Where(p => p.StartsWith(".cargo/", StringComparison.Ordinal)).Should().BeEmpty();
         paths.Where(p => p.Contains('\\')).Should().BeEmpty();
     }
@@ -64,6 +71,23 @@ public class SharedRustCrateTests
         dependencies.Should().Equal("serde = \"1\"");
         shared.Should().Contain($"{SharedRustCrate.TypesCrateName} = {{ path = \"{SharedRustCrate.TypesFolderName}\" }}");
         SharedRustCrate.TypesRustName.Should().Be(SharedRustCrate.TypesCrateName.Replace('-', '_'));
+    }
+
+    [Fact]
+    public void Files_macros_manifest_names_the_macro_crate_which_depends_on_the_macro_crates_of_the_platform_only()
+    {
+        //Act
+        var manifest = Encoding.UTF8.GetString(SharedRustCrate.Files.Single(f => f.RelativePath == SharedRustCrate.MacrosFolderName + "/Cargo.toml").Content);
+        var shared = Encoding.UTF8.GetString(SharedRustCrate.Files.Single(f => f.RelativePath == "Cargo.toml").Content);
+
+        //Assert
+        manifest.Should().Contain($"name = \"{SharedRustCrate.MacrosCrateName}\"");
+        manifest.Should().Contain("proc-macro = true");
+        var dependencies = manifest.Substring(manifest.IndexOf("[dependencies]\n", StringComparison.Ordinal)).Split('\n').Skip(1)
+            .TakeWhile(l => !l.StartsWith('[')).Where(l => l.Length > 0 && !l.StartsWith('#'));
+        dependencies.Should().Equal("proc-macro2 = \"1\"", "quote = \"1\"", "syn = \"2\"");
+        shared.Should().Contain($"{SharedRustCrate.MacrosCrateName} = {{ path = \"{SharedRustCrate.MacrosFolderName}\" }}");
+        SharedRustCrate.MacrosRustName.Should().Be(SharedRustCrate.MacrosCrateName.Replace('-', '_'));
     }
 
     [Fact]

@@ -1,3 +1,11 @@
+// ===============================================================================================
+// NOTICE OF CHANGE (Apache License, Version 2.0, section 4(b)): this file is MODIFIED from the
+// crates.io release of dioxus-web 0.7.10 by the CodeBrix.WebPlatform project. Each changed place
+// carries a comment that starts with "CodeBrix change:".
+// Every change to the crate, with its reason, is recorded in the CodeBrix.WebPlatform repository
+// (https://github.com/ellisnet/CodeBrix.WebPlatform), in
+// src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/dioxus-web.
+// ===============================================================================================
 //! Implementation of a renderer for Dioxus on the web.
 //!
 //! Outstanding todos:
@@ -45,8 +53,13 @@ pub struct WebsysDom {
     //
     // NOTE: running the virtual dom with the `write_mutations` flag set to true is different from running
     // it with no mutation writer because it still assigns ids to nodes, but it doesn't write them to the dom
-    #[cfg(feature = "hydrate")]
+    // CodeBrix change: also for the attach mode.
+    #[cfg(any(feature = "hydrate", feature = "attach"))]
     pub(crate) skip_mutations: bool,
+
+    // CodeBrix change: what the changes that are skipped would have done, for the binding.
+    #[cfg(feature = "attach")]
+    pub(crate) drawn: crate::attach::drawn::Drawn,
 
     #[cfg(feature = "hydrate")]
     pub(crate) suspense_hydration_ids: crate::hydration::SuspenseHydrationIds,
@@ -135,8 +148,12 @@ impl WebsysDom {
             runtime,
             #[cfg(feature = "mounted")]
             queued_mounted_events: Default::default(),
-            #[cfg(feature = "hydrate")]
+            // CodeBrix change: also for the attach mode.
+            #[cfg(any(feature = "hydrate", feature = "attach"))]
             skip_mutations: false,
+            // CodeBrix change: what the changes that are skipped would have done.
+            #[cfg(feature = "attach")]
+            drawn: Default::default(),
             #[cfg(feature = "hydrate")]
             suspense_hydration_ids: Default::default(),
         }

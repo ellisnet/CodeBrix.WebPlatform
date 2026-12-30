@@ -1,0 +1,319 @@
+================================================================================
+PATCH NOTES: dioxus-web (the browser renderer of Dioxus)
+================================================================================
+
+The platform's dioxus-web (Rust/vendor/dioxus-web-<version>) is the crates.io
+archive beside this file, whose checksum is in the .sha256 file, with the
+numbered patch files of this folder applied in order. Nothing else may differ:
+`LibraryChecker patches` makes the crate again from the archive and the patches
+and compares it with the vendored folder byte for byte.
+
+dioxus-web is a crate of the Dioxus project (https://github.com/DioxusLabs/
+dioxus, packages/web). It is compiled into every frontend: the `web` feature of
+dioxus brings it in.
+
+HOW A PATCH IS WRITTEN AND TAKEN IN: MAINTAINER-README.txt at the repository
+root, PLATFORM CRATES PATCHED BY HAND.
+
+THE PATCHES
+-----------
+Together they are ONE THING: the ATTACH MODE, a way for an application to take
+over a page that arrived with its HTML. The page was drawn ahead of time by the
+same application, compiled for the build machine; its root element carries
+`data-attach`. The application runs with every change to the page skipped until
+it comes to rest, the page it drew in its own memory is compared with the one
+that arrived, and its nodes are bound to the elements on screen. Nothing is
+drawn again. When the two are not the same page, the application's page is
+drawn afresh in place, without a reload and without starting again.
+
+Dioxus has a way of its own, the `hydrate` feature. It does not fit: it binds
+after the application's FIRST draw, which for a page that loads its data in
+tasks is the "loading" state and not the finished page, and it needs a page
+drawn in Dioxus's server mode, which leaves out every task a page does not
+suspend on, and the crate dioxus-fullstack-core. `hydrate` is not used and not
+changed; the build stops when both features are on.
+
+Everything is behind the cargo feature `attach`, which is OFF by default. With
+it off the crate compiles to what it compiles to without the patches: every
+changed place is under `cfg(feature = "attach")` or gains it as an alternative,
+but for `let attached = false; if attached {}` in src/lib.rs, which the
+compiler removes. With it on, a page whose root element has no `data-attach`
+starts exactly as with it off.
+
+No JavaScript is added or changed: the binding is the `hydrate` routine that the
+interpreter (dioxus-interpreter-js) ships in every build.
+
+The patches, in the order they apply:
+  0001-attach-feature.patch                the cargo feature, and what the mode
+                                           offers the code around it
+  0002-page-changes-can-be-skipped.patch   changes to the page can be skipped
+                                           without the hydrate feature
+  0003-settle.patch                        running the application until it
+                                           comes to rest
+  0004-places-and-binding.patch            the nodes of its page, and binding
+                                           them
+  0005-check-before-binding.patch          whether the page that arrived is its
+                                           own
+  0006-head-elements-while-attaching.patch no head element is added while
+                                           attaching
+  0007-redraw-in-place.patch               the page drawn afresh in place
+  0008-attach-instead-of-draw.patch        the mode's course, and its call at
+                                           the application's start
+  0009-no-scrolling-while-attaching.patch  the window stays where the visitor is
+  0010-numbers-that-two-nodes-have.patch   a number that two nodes have ends
+                                           where an ordinary draw leaves it
+
+All of them can be dropped together when Dioxus itself can attach an
+application to a page after it has come to rest, checks that it is the same
+page, and draws it afresh in place when it is not. One alone cannot be dropped,
+except where its entry says so.
+
+
+0001-attach-feature.patch
+  What it changes: Cargo.toml (and Cargo.toml.orig) gain the feature `attach`,
+    which brings in gloo-timers (optional already, for `devtools`) and four
+    web-sys features. src/lib.rs gains the module `attach` and a compile error
+    for `attach` with `hydrate`. New: src/attach/mod.rs, with the whole public
+    interface: ATTRIBUTE, Hooks, set_hooks, attaching, Outcome.
+  Why: what this crate cannot know (is a request under way, what is the page's
+    mark and does it fit) is told to it through three plain function pointers,
+    set in one call so that none can be forgotten. This crate does not know how
+    the mark is written: the code around it writes it on the build machine and
+    reads it here, with the same lines of Rust.
+  Effect: none by itself.
+  When it can be dropped: with all of them.
+
+0002-page-changes-can-be-skipped.patch
+  What it changes: the flag `skip_mutations` of WebsysDom, and the test of it at
+    the head of every change (src/dom.rs, src/mutations.rs), exist for `attach`
+    as they do for `hydrate`.
+  Why: the application has to draw without touching the page. Dioxus's own flag
+    does that; running it with no writer at all would give its nodes no numbers.
+  Effect: with `attach` on, one test of a flag before each change to the page,
+    as `hydrate` has it. None with it off.
+  When it can be dropped: with all of them, or when upstream has the flag in
+    every build.
+
+0003-settle.patch
+  What it changes: new, src/attach/settle.rs: draws, polls and draws again until
+    two looks of 4 ms in a row find nothing to do and the hook says that nothing
+    is under way.
+  Why: this is the rule by which the build machine's renderer knows that a page
+    is finished, so both stop at the same page.
+  Effect: a page the application goes on drawing (a clock of its own making) is
+    given up after 10 seconds, and the checks decide. One that still waits for an
+    answer or a piece of WebAssembly after 30 is not given up (0008).
+  When it can be dropped: with all of them.
+
+0004-places-and-binding.patch
+  What it changes: new, src/attach/bind.rs: walks the application's tree in the
+    order in which dioxus-ssr numbers the nodes, and hands the numbers to the
+    interpreter's `hydrate` routine, after the pieces a browser's parser made of
+    one long text have been made one again. Then it says, in the page, what the
+    HTML says in Dioxus's words only: the value of a select or textarea,
+    `initial_value`, `initial_checked`, `initial_selected`. And it sets again
+    what can change and may not be on the element as the HTML says it: the
+    `value`, `checked` and `selected` that the application holds of a field, and
+    single styles.
+  Why: the walk of src/hydration/hydrate.rs compiles only with `hydrate` and
+    carries the streaming parts. The long text: a parser may begin another
+    text node after 65,536 characters (not every browser's does), and the
+    interpreter's routine takes the node behind the first for the comment that
+    ends the text, and removes it: a part of the page's text would be gone. The
+    fields: a select has no `value` in HTML, so a list would show its first entry
+    whatever the application holds, and no browser knows `initial_value`; an
+    ordinary draw sets each of them as a property. They are looked for in the page and not through the nodes'
+    numbers, because an element whose attributes are all fixed in the
+    application's code has none. What is set again: a visitor may have changed a
+    field before the application was there to hear of it, and a browser gives a
+    field its old content back when a page is loaded again; the application
+    would go on with another content than the field shows. And a
+    Content-Security-Policy without 'unsafe-inline' refuses a `style` attribute
+    in HTML, while the same style set on the element is allowed.
+  Effect: a page without such fields is not searched for them. A field that has
+    HTML's words already (the shared crate's renderer writes them, so that the
+    fields are right before the attach too) is not changed. A style that never
+    changes and is written in the template is NOT set again (its element has no
+    number); it stays refused by such a policy.
+  When it can be dropped: with all of them.
+
+0005-check-before-binding.patch
+  What it changes: new, src/attach/check.rs: asks the hook whether the
+    application's page is the one that arrived, and counts the marked elements
+    and the comments that mark texts and empty places, which must all be there.
+  Why: binding to another page connects nodes with the wrong elements; binding
+    to one with a mark missing leaves nodes without any, and the application
+    fails later, at the first change to one of them. A proxy that strips
+    comments does exactly that.
+  Effect: a page that fails is not attached to; the console says which check
+    failed, and why.
+  When it can be dropped: with all of them.
+
+0006-head-elements-while-attaching.patch
+  What it changes: src/document.rs hands a head element (link, meta, style,
+    script) that is asked for while attaching to the new src/attach/head.rs
+    instead of adding it. After an attach they are forgotten; after a redraw
+    those are added that the head has no equal of (`isEqualNode`).
+  Why: a page that arrived with its HTML has them in its head, and they would be
+    there twice. When it was not the application's page, its head may lack
+    some, a stylesheet for example, and nobody would ask for them again.
+  Effect: only while attaching.
+  When it can be dropped: with all of them.
+
+0007-redraw-in-place.patch
+  What it changes: Cargo.toml (and Cargo.toml.orig): dioxus-ssr becomes an
+    optional dependency that `attach` brings in. New, src/attach/redraw.rs:
+    writes the application's page as HTML with dioxus_ssr::pre_render, puts it
+    into the root element in one step, and has the head completed.
+  Why: the application is drawn and knows everything it needs; only the page on
+    screen is wrong. Starting it again would ask everything again.
+  Effect: dioxus-ssr and askama_escape are part of an application built with
+    `attach`: 8 to 10 KB, compressed.
+  When it can be dropped: with all of them.
+
+0008-attach-instead-of-draw.patch
+  What it changes: new, src/attach/start.rs: the course of the mode, from
+    the first draw to the last hook, and the messages on the console. src/lib.rs
+    calls it before the first draw, and draws only when it was not an attach.
+  Why: this is where the parts come together.
+  Effect: the console has one warning for a page that was drawn afresh, with the
+    reason. An application that still waits for something after 30 seconds, and
+    whose page is not the one that arrived for lack of it, is not attached and
+    draws nothing: a warning says so, the page stays as it arrived, readable, its
+    links ordinary links, and the attach goes on when the answer or the piece is
+    there. (The splitter's JavaScript does not say when a piece could not be
+    loaded; the application's page would be without it, or empty, for good.)
+    When a part of the application's page is not there at all when it comes to
+    rest, nothing can be bound: the console has an error, the application stops,
+    and the page stays as it arrived, readable, its links ordinary links. (No
+    application is known to get there.)
+  When it can be dropped: with all of them.
+
+0009-no-scrolling-while-attaching.patch
+  What it changes: src/history.rs: a change of the address by the router scrolls
+    the window to the top, but not while the application is being attached.
+  Why: when it starts, the router replaces an address that is not in the route's
+    own form: one with a part of the page (`#prices`) or a query the route does
+    not declare (`?utm_source=...`). On an empty page scrolling to the top does
+    nothing. A page that arrived with its HTML is on screen already: the browser
+    has gone to the part the address names, or the visitor has begun to read,
+    and the window would jump back to the top.
+  Effect: only while attaching.
+  When it can be dropped: with all of them.
+
+0010-numbers-that-two-nodes-have.patch
+  What it changes: new, src/attach/drawn.rs: carries out the changes that are
+    skipped while the application settles on nodes without any content, as the
+    interpreter carries them out on the page, so that it is known which node got
+    each number last. src/mutations.rs hands them to it where they are skipped,
+    src/dom.rs keeps it until the binding, and src/attach/bind.rs (called by
+    src/attach/start.rs) asks it: a number that two places of the page have is
+    bound to the one an ordinary draw would have left it with. A field's value
+    or a style that is set again of the other one is set on its element, not by
+    its number. And when something is behind a suspense fallback at the attach,
+    the numbers of nodes that are not on the page get an empty node each, which
+    an ordinary draw has in the table too.
+  Why: dioxus-core can give two nodes of a page ONE number: when a
+    SuspenseBoundary goes behind its fallback again, it gives the numbers of its
+    nodes back, and gives them back once more when a node changes there. In an
+    ordinary draw the node that got the number last has it. The interpreter's
+    `hydrate` binds every element first and the texts and empty places after
+    them, so an element would lose its number to the comment of an empty place.
+    The first change to it then stops with "node.setAttribute is not a
+    function", in the middle of a draw, and the whole application is dead in
+    that tab: no link and no button of it does anything any more.
+  Effect: an attached page goes on as one drawn ordinarily would after the same
+    course of things. What two nodes with one number do to an ordinary page they
+    do here too: a change meant for the other one reaches the one that has it.
+    `onmounted` of the other one is not called, for its number would reach the
+    wrong handler. Where every node has a number of its own, the binding is the
+    one of 0004. The account, a few words for each node the application has
+    created while it settled, is dropped when the page is bound.
+    The platform's own dioxus-core is patched (Rust/vendoring/dioxus-core) and
+    gives no number to two nodes, so the account finds nothing to settle: this
+    is the net under the attach, not the cure.
+  No JavaScript: the entry of the interpreter's table is written with
+    js_sys::Reflect.
+  When it can be dropped: any time the owner wants the net gone, as long as
+    dioxus-core, patched or upstream's own, gives no number to two nodes and
+    writes nothing for a node that is not on the page (the shared crate's
+    src/prerender/page_ids_tests.rs shows it). The test of the account
+    (src/prerender/attach_numbers_tests.rs) goes with it.
+
+
+WHAT A DIOXUS UPGRADE MUST LOOK AT
+----------------------------------
+A patch that still applies can still be wrong. In the new Dioxus:
+  - THE WALK (src/attach/bind.rs) must number nodes as dioxus-ssr does. Compare
+    Renderer::render_template (renderer.rs) and from_template_recursive
+    (cache.rs) of dioxus-ssr, and rehydrate_template_node in this crate's
+    src/hydration/hydrate.rs, with the versions they replace. What is numbered:
+    the first nodes of a template, elements with an attribute that can change,
+    changing texts, and empty places. The page code of the shared crate counts
+    the same nodes, and its test compares that count with dioxus-ssr's output.
+  - THE MARKS in the HTML: `data-node-hydration="<number>[,<event>:<0|1>]..."`,
+    `<!--node-id<number>-->text<!--#-->`, `<!--placeholder<number>-->`. The
+    check counts them, and the interpreter's `hydrate` (src/ts/core.ts of
+    dioxus-interpreter-js) reads them.
+  - `hydrate` of the interpreter still being in the bindings a build without the
+    `hydrate` feature gets (unified_bindings.rs, BaseInterpreter).
+  - src/attach/drawn.rs does what the interpreter does, call by call: compare the
+    functions of unified_bindings.rs and src/ts/core.ts that create, number,
+    move, replace or remove a node, and the calls of WriteMutations (a new one
+    has to be handed over in src/mutations.rs). `nodes` is still the name of the
+    interpreter's table.
+  - `run` in src/lib.rs: the place before the first draw, and whether anything
+    new happens beside `rebuild` and `flush_edits` that an attach must do too.
+  - append_element_to_head in src/document.rs: still the one way every head
+    element takes.
+  - whatever moves the window at the application's start (src/history.rs).
+  - `fill_fields` in bind.rs against `setAttributeInner` (src/ts/
+    set_attribute.ts of dioxus-interpreter-js): a new attribute that is a
+    property only belongs there, and into form_fields.rs of the shared crate's
+    renderer.
+  - An application then has to be opened in a browser: every prerendered page
+    attached, none drawn afresh; and one with a wrong mark drawn afresh.
+
+
+WHAT THE TOOL ADDS BY RULE (never written into a patch)
+-------------------------------------------------------
+  - THE CHANGE NOTICE, as the first lines of every file that differs from the
+    archive and of every file the patches add, and of no other file: plain
+    comments saying that the file is modified from (or added to) the crates.io
+    release of this version by the CodeBrix.WebPlatform project, that each
+    changed place carries a comment that starts "CodeBrix change:", and that
+    every change is recorded in this folder. Its exact text is in
+    CratePatch.ChangeNotice (libs/CodeBrix.WebPlatform.LibraryChecker/
+    PatchedCrates). It names no person and carries no date and no version of
+    ours, so it does not go stale.
+  - LICENSE-APACHE, the file beside this one, put into the crate folder,
+    because the crates.io archive carries no licence text.
+  - .cargo-checksum.json for the new contents, with the archive's crates.io
+    checksum as its "package" entry (so no Cargo.lock that records the crate
+    moves).
+
+
+THE LICENCE
+-----------
+dioxus-web is offered as MIT OR Apache-2.0; the licence elected for the platform's
+copy is Apache-2.0, like web-sys's. The conditions of its section 4 for
+redistributing the crate when it is modified are met so:
+  4(a) a copy of the licence: the crates.io archive carries none (no crate of
+       the Dioxus project does), so the tool puts LICENSE-APACHE into the
+       patched crate, wherever the crate travels, and the generated notices
+       reproduce it. The text is the Apache License 2.0 exactly as the Apache
+       Software Foundation publishes it (byte for byte the LICENSE-APACHE file
+       of the web-sys crate). The gate requires it in the crate.
+  4(b) prominent notices in modified files: THE CHANGE NOTICE above, required
+       in every modified and added file and refused anywhere else by the gate.
+       The change is also stated in the platform crates' notices and in the
+       root THIRD-PARTY-NOTICES.txt; the gate requires both.
+  4(c) retaining notices: the gate refuses a patch that takes out a line with
+       a copyright or licence statement.
+  4(d) a NOTICE file: the crates.io archive ships none; the gate fails if an
+       archive does, so that its text is carried before such a release is
+       taken.
+
+================================================================================
+END OF PATCH NOTES
+================================================================================

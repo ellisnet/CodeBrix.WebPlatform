@@ -53,6 +53,8 @@ conventions the code blocks follow.
 ## Related blueprints
 
 - [BLUEPRINTS-AppStructureAndStartup.md](BLUEPRINTS-AppStructureAndStartup.md) - the root component that renders the router, and the start address kept before it starts
+- [BLUEPRINTS-RobotsAndSitemap.md](BLUEPRINTS-RobotsAndSitemap.md) - the derive and the markings on this enum that tell search engines which pages there are
+- [BLUEPRINTS-PrerenderedPages.md](BLUEPRINTS-PrerenderedPages.md) - the routes' pages in the HTML the server sends, and a real 404 for an unknown address
 - [BLUEPRINTS-StateAndDataFlow.md](BLUEPRINTS-StateAndDataFlow.md) - the content a page loads by its slug and the site frame a layout fetches once
 - [BLUEPRINTS-SplittingIntoSeveralApplications.md](BLUEPRINTS-SplittingIntoSeveralApplications.md) - several frontend applications behind one backend, each under its own base path
 - [BLUEPRINTS-CodeSplittingAndLazyLoading.md](BLUEPRINTS-CodeSplittingAndLazyLoading.md) - each route's code as a piece the browser downloads when the page is first opened
@@ -237,8 +239,10 @@ impl FromRouteSegments for UnknownPath {
 **Watch for.**
 - `FromRouteSegments` is imported from `dioxus::router::routable`.
 - The backend falls back to an application's `index.html` for every address
-  below it, so a deep link to an unknown page reaches this route rather than a
-  server 404.
+  below it that is not a file, so a deep link to an unknown page reaches this
+  route. The status is 200, or 404 once a release build has recorded the
+  application's routes ("Answer unknown addresses with a real 404" in
+  BLUEPRINTS-PrerenderedPages.md); the page is the same.
 - In the root application the catch-all only sees addresses outside the named
   applications; `/sales/...` belongs to sales.
 
@@ -292,8 +296,11 @@ pub fn NotFound(segments: UnknownPath) -> Element {
 
 **Watch for.** This page is rendered by the frontend. An unknown address
 reaches it because `UsePlatformBackend()` answers every path the API does not
-with the application's `index.html`, so the router sees the address rather
-than the backend answering 404.
+with the application's `index.html`, so the router sees the address. With
+`RobotsTxt`, `Sitemap` or `PreRender` on, a release build also records the
+application's routes, and the backend sends this page with the status 404. On a
+site with public pages, add a robots meta element with `noindex` ("Mark
+not-found pages with noindex" in BLUEPRINTS-PrerenderedPages.md).
 
 **See also.** "Catch every unknown address with a typed catch-all route" (the
 `UnknownPath` type this page receives).
@@ -344,6 +351,11 @@ pub fn ItemPage(id: ItemSlug) -> Element {
   status 404, not 200 with an empty object.
 - The catch-all route's segment type (here `UnknownPath`) needs a public
   constructor so the page can build one.
+- An id whose text has a dot (`/item/a4.landscape`) works from a link inside the
+  application and is a 404 when the address is opened directly or reloaded: the
+  backend takes a last segment with a dot for a file's name. Use an id without
+  one ("Check the addresses of the page class in a test" in
+  BLUEPRINTS-RobotsAndSitemap.md).
 
 **See also.** "Catch every unknown address with a typed catch-all route"
 (ApplicationSplitter); "Show the not-found page for unknown content as well as

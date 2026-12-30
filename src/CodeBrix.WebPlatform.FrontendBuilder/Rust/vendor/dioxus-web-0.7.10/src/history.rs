@@ -1,3 +1,11 @@
+// ===============================================================================================
+// NOTICE OF CHANGE (Apache License, Version 2.0, section 4(b)): this file is MODIFIED from the
+// crates.io release of dioxus-web 0.7.10 by the CodeBrix.WebPlatform project. Each changed place
+// carries a comment that starts with "CodeBrix change:".
+// Every change to the crate, with its reason, is recorded in the CodeBrix.WebPlatform repository
+// (https://github.com/ellisnet/CodeBrix.WebPlatform), in
+// src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/dioxus-web.
+// ===============================================================================================
 use wasm_bindgen::{prelude::Closure, JsCast, JsValue};
 use web_sys::{window, Event, History, ScrollRestoration, Window};
 
@@ -87,7 +95,8 @@ impl WebHistory {
     }
 
     fn handle_nav(&self) {
-        if self.do_scroll_restoration {
+        // CodeBrix change: not while a page that arrived with its HTML is being attached.
+        if self.do_scroll_restoration && !visitor_is_reading() {
             self.window.scroll_to_with_x_and_y(0.0, 0.0)
         }
     }
@@ -258,7 +267,8 @@ impl HashHistory {
     }
 
     fn handle_nav(&self) {
-        if self.do_scroll_restoration {
+        // CodeBrix change: not while a page that arrived with its HTML is being attached.
+        if self.do_scroll_restoration && !visitor_is_reading() {
             self.window.scroll_to_with_x_and_y(0.0, 0.0)
         }
     }
@@ -342,6 +352,18 @@ impl dioxus_history::History for HashHistory {
             )
             .unwrap();
     }
+}
+
+// CodeBrix change: this function is new.
+/// Whether the page has been on screen since before the application was there, and the application
+/// is not attached to it yet. The visitor may have scrolled, or the browser may have gone to the part
+/// of the page that the address names. The router puts the address into the route's own form when it
+/// starts, which is a `replace` like any other, but leads nowhere: the page has to stay where it is.
+fn visitor_is_reading() -> bool {
+    #[cfg(feature = "attach")]
+    return crate::attach::attaching();
+    #[cfg(not(feature = "attach"))]
+    return false;
 }
 
 #[derive(Clone, Copy, Debug, Default)]

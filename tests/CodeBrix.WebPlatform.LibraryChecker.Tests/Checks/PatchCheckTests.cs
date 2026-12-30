@@ -1,11 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Formats.Tar;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using CodeBrix.WebPlatform.LibraryChecker.Checks;
 using CodeBrix.WebPlatform.LibraryChecker.Tests.Helpers;
 using SilverAssertions;
@@ -18,26 +14,7 @@ public class PatchCheckTests
     private const string Patch = "--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1,2 +1,2 @@\n fn main() {\n-    old();\n+    new();\n";
 
     private static string WriteCrate(TempFolder folder, string name, string version, IDictionary<string, string> files)
-    {
-        var path = Path.Combine(folder.Path, "tools", "dx-native-tools", "vendoring", name, $"{name}-{version}.crate");
-        Directory.CreateDirectory(Path.GetDirectoryName(path));
-        using (var file = File.Create(path))
-        using (var gzip = new GZipStream(file, CompressionLevel.Optimal))
-        using (var tar = new TarWriter(gzip, TarEntryFormat.Ustar))
-        {
-            foreach (var pair in files)
-            {
-                var entry = new UstarTarEntry(TarEntryType.RegularFile, $"{name}-{version}/{pair.Key}")
-                {
-                    DataStream = new MemoryStream(Encoding.UTF8.GetBytes(pair.Value)),
-                };
-                tar.WriteEntry(entry);
-            }
-        }
-
-        File.WriteAllText(path + ".sha256", Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant() + "  " + Path.GetFileName(path) + "\n");
-        return path;
-    }
+        => CrateArchives.Write(Path.Combine(folder.Path, "tools", "dx-native-tools", "vendoring", name), name, version, files);
 
     private static (RepositoryLayout Layout, string Archive) Arrange(TempFolder folder, string workingMain, bool withPatch = true)
     {

@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.Core.Routes;
 using SilverAssertions;
 using Xunit;
 
@@ -123,4 +125,83 @@ public class FrontendApplicationSetTests
         set.Find("admin").Should().BeNull();
         set.Find(null).Should().BeNull();
     }
+
+    private static FrontendRouteTable Table(params string[] routes)
+        => new(routes.Select(r => new FrontendRouteDeclaration { Text = r }));
+
+    [Fact]
+    public void GetRouteTable_gives_the_table_recorded_for_an_application_and_nothing_for_the_others()
+    {
+        //Arrange
+        var table = Table("/", "/orders");
+        var set = new FrontendApplicationSet(FrontendApplicationSet.FromNames(new[] { null, "sales" }), new Dictionary<string, FrontendRouteTable> { ["sales"] = table });
+
+        //Assert
+        set.GetRouteTable(FrontendApplication.Named("sales")).Should().BeSameAs(table);
+        set.GetRouteTable(FrontendApplication.Default).Should().BeNull();
+        FrontendApplicationSet.SingleDefault.GetRouteTable(FrontendApplication.Default).Should().BeNull();
+    }
+
+    [Fact]
+    public void a_set_refuses_a_route_table_of_an_application_it_does_not_have()
+    {
+        //Act
+        Action unknown = () => _ = new FrontendApplicationSet(FrontendApplicationSet.SingleDefault, new Dictionary<string, FrontendRouteTable> { ["sales"] = Table("/") });
+        Action missing = () => _ = new FrontendApplicationSet(FrontendApplicationSet.SingleDefault, new Dictionary<string, FrontendRouteTable> { ["app"] = null });
+
+        //Assert
+        unknown.Should().Throw<ArgumentException>().WithMessage("*'sales'*not in the set*");
+        missing.Should().Throw<ArgumentException>().WithMessage("*'app' is null*");
+    }
+
+    [Theory]
+    [InlineData("/", "app", "/", "/")]
+    [InlineData("/about?x=1", "app", "/about?x=1", "/about")]
+    [InlineData("/salesroom", "app", "/salesroom", null)]
+    [InlineData("/sales", "sales", "/", "/")]
+    [InlineData("/sales/", "sales", "/", "/")]
+    [InlineData("/sales?x=1", "sales", "/?x=1", "/")]
+    [InlineData("/sales/orders/7#top", "sales", "/orders/7#top", "/orders/:id")]
+    [InlineData("/sales/nowhere", "sales", "/nowhere", null)]
+    public void Match_finds_the_application_and_the_route_of_an_address_of_the_site(string address, string application, string inApplication, string route)
+    {
+        //Arrange
+        var set = new FrontendApplicationSet(FrontendApplicationSet.FromNames(new[] { null, "sales", "admin" }),
+            new Dictionary<string, FrontendRouteTable> { ["app"] = Table("/", "/about"), ["sales"] = Table("/", "/orders/:id") });
+
+        //Act
+        var match = set.Match(address);
+
+        //Assert
+        match.Application.Name.Should().Be(application);
+        match.AddressInApplication.Should().Be(inApplication);
+        match.RouteTable.Should().NotBeNull();
+        match.Route?.Route.Text.Should().Be(route);
+        (match.Route == null).Should().Be(route == null);
+    }
+
+    [Fact]
+    public void Match_tells_an_application_without_a_route_table_from_an_address_of_no_route()
+    {
+        //Act
+        var match = FrontendApplicationSet.FromNames(new[] { null, "admin" }).Match("/admin/users");
+
+        //Assert
+        match.Application.Name.Should().Be("admin");
+        match.RouteTable.Should().BeNull();
+        match.Route.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("/api/orders")]
+    [InlineData("/API/orders")]
+    [InlineData("/assets/site.css")]
+    [InlineData("about")]
+    [InlineData(null)]
+    public void Match_gives_nothing_for_an_address_that_is_no_applications(string address)
+        => FrontendApplicationSet.SingleDefault.Match(address).Should().BeNull();
+
+    [Fact]
+    public void Match_gives_nothing_outside_the_named_applications_when_there_is_no_default_one()
+        => FrontendApplicationSet.FromNames(new[] { "sales" }).Match("/about").Should().BeNull();
 }

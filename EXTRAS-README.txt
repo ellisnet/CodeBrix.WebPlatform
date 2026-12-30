@@ -7,7 +7,9 @@ package
 The packable projects of this repository are src/CodeBrix.WebPlatform.Core,
 src/CodeBrix.WebPlatform.Backend, src/CodeBrix.WebPlatform.BackendMapper,
 src/CodeBrix.WebPlatform.FrontendBuilder and the host-tools projects
-src/CodeBrix.WebPlatform.FrontendBuilder.<Platform>. Everything listed below
+src/CodeBrix.WebPlatform.FrontendBuilder.<Platform>. (The program of
+src/CodeBrix.WebPlatform.PageList is part of the FrontendBuilder package.)
+Everything listed below
 exists to build, check, test, demonstrate or document them. None of it is
 included in a package.
 
@@ -20,6 +22,7 @@ TEST PROJECTS
     tests/CodeBrix.WebPlatform.FrontendBuilder.Tests/
     tests/CodeBrix.WebPlatform.FrontendBuilder.HostTools.Tests/
     tests/CodeBrix.WebPlatform.LibraryChecker.Tests/
+    tests/CodeBrix.WebPlatform.PageList.Tests/
 
 xUnit v3; run them as described in MAINTAINER-README.txt (TESTING).
 
@@ -44,6 +47,24 @@ the backend's own pipeline lines after UsePlatformBackend. It is the shortest
 example of a backend that makes the two Backend calls, and AGENT-README.txt
 links to it. It also declares file sources ([assembly: WireFileSource]): the
 stand-in add-in's below, and a faulty one of its own.
+
+    tests/CodeBrix.WebPlatform.PageList.Tests.SampleBackend/
+    tests/CodeBrix.WebPlatform.PageList.Tests.SampleData/
+
+A backend program with a class that lists the pages of its site (ISitePages),
+and the data library it uses, which has another one. The tests start the
+page-list program against it; the backend itself is never started (its Main
+fails). An environment variable makes the class go wrong in each way a
+developer's class can. Test data only; never packed.
+
+    tests/CodeBrix.WebPlatform.FrontendBuilder.Tests.SampleSite/
+
+A small whole site to prerender: a backend with a public API and a page class,
+which asks whether it is started for prerendering, and its frontend's source in
+frontend/. The FrontendBuilder tests really start the backend, and the opt-in dx
+build tests copy the frontend into a temporary folder, build it, and serve it with
+the backend. An environment variable makes the backend end, or wait for ever.
+Test data only; never packed.
 
     tests/CodeBrix.WebPlatform.Tests.FileSourceAddIn/
 
@@ -106,12 +127,13 @@ THE PLATFORM'S CRATES
     src/CodeBrix.WebPlatform.FrontendBuilder/Rust/notices/
 
 Inside the FrontendBuilder project, but only the archive built from vendor/,
-the generated notices and the list of web-sys's released features (in the
-assembly) are packed: the crate set that decides the platform's crates, the
-vendored crates themselves, their upgrade notes (vendoring/web-sys also holds
-web-sys's pristine archive, its patch notes and the generated release
-record), and the notices header. See MAINTAINER-README.txt (BUILDING,
-VENDORED SNAPSHOTS, PATCHES, NOTICES).
+the generated notices and two generated lists (web-sys's released features and
+the names of the modified crates, both in the assembly) are packed: the crate
+set that decides the platform's crates, the vendored crates themselves, their
+upgrade notes (vendoring/web-sys, vendoring/dioxus-core, vendoring/dioxus-web
+and vendoring/wasm-splitter also hold the crate's pristine archive and what is
+recorded of its changes), and the notices header are not. See
+MAINTAINER-README.txt (BUILDING, VENDORED SNAPSHOTS, PATCHES, NOTICES).
 
 
 THE WORKSITE SAMPLE APPLICATION

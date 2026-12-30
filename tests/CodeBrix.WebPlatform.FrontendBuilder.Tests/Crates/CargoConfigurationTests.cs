@@ -50,7 +50,8 @@ public class CargoConfigurationTests
         //Assert
         text.Should().EndWith("[patch.crates-io]\n"
             + "codebrix-webplatform = { path = \"platform/codebrix-webplatform\" }\n"
-            + "codebrix-webplatform-types = { path = \"platform/codebrix-webplatform/types\" }\n");
+            + "codebrix-webplatform-types = { path = \"platform/codebrix-webplatform/types\" }\n"
+            + "codebrix-webplatform-macros = { path = \"platform/codebrix-webplatform/macros\" }\n");
         CargoConfiguration.SharedCratePath.Should().Be("platform/" + SharedRustCrate.CrateName);
     }
 

@@ -985,3 +985,35 @@ fn errors_read_as_sentences() {
         assert!(error.message().ends_with('.'), "{error:?}");
     }
 }
+
+// ---- On a page that is prerendered -------------------------------------------------------------
+
+#[test]
+fn a_connection_begins_once_the_application_is_attached() {
+    use crate::prerender::tests::Attaching;
+    static HUB: HubDescriptor = HubDescriptor { name: "Attach", path: "/hubs/attach", requires_sign_in: false };
+    let fake = FakeHub::install(&HUB);
+    let attaching = Attaching::begin();
+    let connection = connect(&HUB);
+    settle();
+    advance(60_000);
+    assert_eq!((connection.state(), fake.negotiations()), (ConnectionState::Connecting, 0));
+    attaching.end();
+    settle();
+    assert_eq!((connection.state(), fake.negotiations()), (ConnectionState::Connected, 1));
+}
+
+#[test]
+fn a_connection_that_is_dropped_before_the_attach_never_begins() {
+    use crate::prerender::tests::Attaching;
+    static HUB: HubDescriptor = HubDescriptor { name: "Attach left", path: "/hubs/attach-left", requires_sign_in: false };
+    let fake = FakeHub::install(&HUB);
+    let attaching = Attaching::begin();
+    let connection = connect(&HUB);
+    settle();
+    drop(connection);
+    advance(60_000);
+    attaching.end();
+    settle();
+    assert_eq!(fake.negotiations(), 0);
+}

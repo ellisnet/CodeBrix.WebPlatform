@@ -1,7 +1,8 @@
 //! The one HTTP client. Every request a platform frontend makes goes through here:
 //!
 //! - absolute URLs built from `window.location.origin` (same origin, so the browser sends the
-//!   HttpOnly session cookies by itself);
+//!   HttpOnly session cookies by itself); outside a browser, where pages are prerendered, from the
+//!   address in an environment variable ([`crate::prerender::backend`]);
 //! - the `X-Requested-With` header (the backend's request marker) on every request that changes
 //!   state (anything but GET/HEAD);
 //! - on 401 from a route that needs sign-in: one refresh call (shared by every request that is
@@ -26,7 +27,12 @@
 //!   mode "no-cache"), so the backend's `Cache-Control` and `ETag` decide whether it is
 //!   downloaded again; a ranged request, and every other request, is never stored ("no-store");
 //! - a note of the state-changing requests in flight (any of them may set or clear the session
-//!   cookies), which the SignalR client waits for before it negotiates a hub connection.
+//!   cookies), which the SignalR client waits for before it negotiates a hub connection;
+//! - on a page that is prerendered, only what the machine that draws it can ask as every visitor
+//!   would is asked before the application is attached: a request that needs sign-in, or changes
+//!   state, waits for the attach, and so is never sent from that machine. What that machine was
+//!   answered comes with the page, so until the application is attached the page answers those
+//!   requests, and none is sent ([`crate::prerender`]).
 //!
 //! What only the application knows - the header value its backend expects, where the refresh call
 //! goes, and what to do when a session is refreshed or ends - arrives through the crate's one
@@ -47,7 +53,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::api::error::ApiError;
-use crate::browser;
+use crate::prerender::{self, InFlight};
 
 pub use reqwest::Method;
 
@@ -262,9 +268,21 @@ impl Stream for GivenPieces {
 }
 
 thread_local! {
-    static CLIENT: reqwest::Client = reqwest::Client::new();
+    static CLIENT: reqwest::Client = transport();
     static CONFIG: RefCell<ClientConfig> = RefCell::new(ClientConfig::default());
     static REFRESH: RefCell<Option<Rc<RefreshSlot>>> = const { RefCell::new(None) };
+}
+
+#[cfg(target_arch = "wasm32")]
+fn transport() -> reqwest::Client {
+    reqwest::Client::new()
+}
+
+/// Outside a browser the backend is one the caller has started, as a rule on the same machine: it
+/// is asked directly, whatever proxy the machine's environment names for the network.
+#[cfg(not(target_arch = "wasm32"))]
+fn transport() -> reqwest::Client {
+    reqwest::Client::builder().no_proxy().build().unwrap_or_default()
 }
 
 /// Sets the application's values for the REST client alone. An application calls
@@ -347,7 +365,11 @@ async fn send_once(method: &Method, path: &str, body: Option<&str>, read: BodyKi
             return answer;
         }
     }
-    let url = format!("{}{}", browser::origin(), path);
+    #[cfg(target_arch = "wasm32")]
+    let origin = crate::browser::page_origin();
+    #[cfg(not(target_arch = "wasm32"))]
+    let origin = prerender::backend::address().map_err(|cause| ApiError::NotSent { cause })?;
+    let url = format!("{origin}{path}");
     let mut request = CLIENT
         .with(|client| client.request(method.clone(), url))
         .header("Accept", "application/json");
@@ -541,7 +563,11 @@ fn refuses_the_session(status: u16) -> bool {
 /// gets the same [`RefreshOutcome`]. The refresh itself runs as a root task so it completes even
 /// if the component that started it goes away. [`RefreshOutcome::Refused`] at once when the
 /// application has no refresh path. Must be called from inside the running application.
+///
+/// On a page that is prerendered it waits until the application is attached, like every request
+/// that changes state.
 pub async fn refresh_session() -> RefreshOutcome {
+    prerender::wait_until_attached!();
     let Some(refresh_path) = config().refresh_path else {
         return RefreshOutcome::Refused;
     };
@@ -615,17 +641,44 @@ async fn send_with_retry(
     Ok(second)
 }
 
+/// Whether a request is the visitor's own: its answer depends on who is signed in, or it changes
+/// something. On a page that is prerendered such a request waits until the application is attached,
+/// and only then counts as one the page is waiting for: the machine that draws the page ahead of
+/// time is nobody, and must change nothing, so there it is never sent.
+fn is_the_visitors(method: &Method, auth: Auth) -> bool {
+    auth == Auth::Session || changes_state(method)
+}
+
+/// Whether a request is one whose answer a prerendered page carries: a public GET that is told from
+/// every other by its address alone, and whose answer is read as a text. A file is not: the browser
+/// gets it from the backend, as it does a picture.
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "prerender")), allow(dead_code))]
+fn comes_with_the_page(method: &Method, body: Option<&str>, auth: Auth, read: BodyKind) -> bool {
+    *method == Method::GET && body.is_none() && auth == Auth::Public && read == BodyKind::Text
+}
+
 /// Runs a request with the refresh-and-retry rule. Returns the body of a 2xx answer, read as
-/// `read` asks.
+/// `read` asks. While the application is being attached to a prerendered page, the page itself
+/// answers what it was drawn from; on the machine that draws it, that is where those answers are
+/// kept.
 async fn execute(method: Method, path: &str, body: Option<String>, auth: Auth, read: BodyKind) -> Result<RawBody, ApiError> {
-    let response = send_with_retry(&method, path, body.as_deref(), auth, read, None).await?;
-    outcome(response.read(read).await?)
+    prerender::wait_until_attached!(if is_the_visitors(&method, auth));
+    let _in_flight = InFlight::begin(path);
+    prerender::answered_by_the_page!(path, if comes_with_the_page(&method, body.as_deref(), auth, read));
+    let answer = prerender::noting_failures!(path, {
+        let response = send_with_retry(&method, path, body.as_deref(), auth, read, None).await?;
+        outcome(response.read(read).await?)
+    });
+    prerender::keep_for_the_page!(path, &answer, if comes_with_the_page(&method, body.as_deref(), auth, read));
+    answer
 }
 
 /// Runs a request for a file with the refresh-and-retry rule and settles its answer WITHOUT
 /// reading the body of a success: the 2xx answer comes back open, and everything else - an
 /// error answer, a lost session, a transport failure - is an [`ApiError`] already.
 async fn open(method: &Method, path: &str, body: Option<&str>, auth: Auth) -> Result<OpenResponse, ApiError> {
+    prerender::wait_until_attached!(if is_the_visitors(method, auth));
+    let _in_flight = InFlight::begin(path);
     settle(send_with_retry(method, path, body, auth, BodyKind::Bytes, None).await?).await
 }
 
@@ -662,7 +715,7 @@ pub fn body<B: Serialize>(value: &B) -> Result<String, ApiError> {
 /// Sends a request and reads the JSON answer of a success as `T`.
 pub async fn send_json<T: DeserializeOwned>(method: Method, path: &str, body: Option<String>, auth: Auth) -> Result<T, ApiError> {
     let text = execute(method, path, body, auth, BodyKind::Text).await?.into_text();
-    serde_json::from_str(&text).map_err(|_| ApiError::Decode)
+    prerender::noting_failures!(path, { serde_json::from_str(&text).map_err(|_| ApiError::Decode) })
 }
 
 /// Sends a request whose success answer carries nothing the caller reads (a 204, for example).
@@ -747,11 +800,13 @@ pub struct ByteStream {
     total_size: Option<u64>,
     etag: Option<String>,
     ended: bool,
+    /// Under way while a piece is waited for.
+    awaited: InFlight,
 }
 
 impl ByteStream {
     fn new(pieces: Pieces, start: u64, total_size: Option<u64>, etag: Option<String>) -> ByteStream {
-        ByteStream { pieces, start, total_size, etag, ended: false }
+        ByteStream { pieces, start, total_size, etag, ended: false, awaited: InFlight::default() }
     }
 
     /// A stream that delivers `pieces` in order: for tests, and for code that holds the pieces
@@ -809,7 +864,9 @@ impl Stream for ByteStream {
             if this.ended {
                 return Poll::Ready(None);
             }
-            let piece = match this.pieces.as_mut().poll_next(cx) {
+            let polled = this.pieces.as_mut().poll_next(cx);
+            this.awaited.set(polled.is_pending());
+            let piece = match polled {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(piece) => piece,
             };
@@ -818,6 +875,9 @@ impl Stream for ByteStream {
                 Some(Ok(piece)) => return Poll::Ready(Some(Ok(piece))),
                 end => {
                     // The end, or an error that ends it: let the download go.
+                    if let Some(Err(error)) = &end {
+                        prerender::answers::failed("a file that was read in pieces", error);
+                    }
                     this.ended = true;
                     this.pieces = Box::pin(GivenPieces(VecDeque::new()));
                     return Poll::Ready(end);
@@ -993,6 +1053,8 @@ enum RangedAnswer {
 /// [`ApiError`]. A range of no bytes is [`ApiError::NotSent`], and nothing is sent.
 async fn open_ranged(method: &Method, path: &str, body: Option<&str>, auth: Auth, asked: ByteRange) -> Result<RangedAnswer, ApiError> {
     let header = asked.header_value()?;
+    prerender::wait_until_attached!(if is_the_visitors(method, auth));
+    let _in_flight = InFlight::begin(path);
     let response = send_with_retry(method, path, body, auth, BodyKind::Bytes, Some(&header)).await?;
     let from_the_beginning = matches!(asked, ByteRange::From { start: 0 } | ByteRange::Span { start: 0, .. } | ByteRange::Last { .. });
     if from_the_beginning && is_empty_file(&response.head) {
@@ -1013,8 +1075,10 @@ async fn open_ranged(method: &Method, path: &str, body: Option<&str>, auth: Auth
 /// success's body and nothing else. A failure while the body arrives is the stream's last item.
 /// A 206 Partial Content answer (a part, although none was asked for) is [`ApiError::Decode`].
 pub async fn send_stream(method: Method, path: &str, body: Option<String>, auth: Auth) -> Result<ByteStream, ApiError> {
-    let response = open(&method, path, body.as_deref(), auth).await?;
-    stream_whole(response)
+    prerender::noting_failures!(path, {
+        let response = open(&method, path, body.as_deref(), auth).await?;
+        stream_whole(response)
+    })
 }
 
 /// Sends a ranged request (HTTP `Range`) for the bytes `range` names and returns them as a
@@ -1038,10 +1102,12 @@ pub async fn send_stream(method: Method, path: &str, body: Option<String>, auth:
 ///     [`ApiError::Decode`]. A part may be SHORTER than a `Span` or `From` asked for (the file
 ///     ends first, or the server sends less): `start + bytes.len()` is where it ends.
 pub async fn send_range(method: Method, path: &str, body: Option<String>, auth: Auth, range: ByteRange) -> Result<FilePart, ApiError> {
-    match open_ranged(&method, path, body.as_deref(), auth, range).await? {
-        RangedAnswer::Open(response) => read_part(response, &method, range).await,
-        RangedAnswer::EmptyFile(etag) => Ok(FilePart { bytes: Vec::new(), start: 0, total_size: 0, etag }),
-    }
+    prerender::noting_failures!(path, {
+        match open_ranged(&method, path, body.as_deref(), auth, range).await? {
+            RangedAnswer::Open(response) => read_part(response, &method, range).await,
+            RangedAnswer::EmptyFile(etag) => Ok(FilePart { bytes: Vec::new(), start: 0, total_size: 0, etag }),
+        }
+    })
 }
 
 /// Sends a ranged request for the file from byte `offset` to its end and returns the body as a
@@ -1054,10 +1120,12 @@ pub async fn send_range(method: Method, path: &str, body: Option<String>, auth: 
 /// end of the file (a server that caps the size of a part), is [`ApiError::Decode`], so a stream
 /// never ends early as if the file ended there.
 pub async fn send_stream_from(method: Method, path: &str, body: Option<String>, auth: Auth, offset: u64) -> Result<ByteStream, ApiError> {
-    match open_ranged(&method, path, body.as_deref(), auth, ByteRange::From { start: offset }).await? {
-        RangedAnswer::Open(response) => stream_part(response, offset),
-        RangedAnswer::EmptyFile(etag) => Ok(ByteStream::new(Box::pin(GivenPieces(VecDeque::new())), 0, Some(0), etag)),
-    }
+    prerender::noting_failures!(path, {
+        match open_ranged(&method, path, body.as_deref(), auth, ByteRange::From { start: offset }).await? {
+            RangedAnswer::Open(response) => stream_part(response, offset),
+            RangedAnswer::EmptyFile(etag) => Ok(ByteStream::new(Box::pin(GivenPieces(VecDeque::new())), 0, Some(0), etag)),
+        }
+    })
 }
 
 // ---- A stand-in server (the crate's tests) ---------------------------------------------------
@@ -1830,5 +1898,158 @@ mod tests {
         assert_eq!(ByteStream::from_pieces(Vec::new(), 0, None).etag(), None);
         let debug = format!("{stream:?}");
         assert!(debug.contains("start: 40") && debug.contains("ended: true"), "{debug}");
+    }
+
+    // ---- On a page that is prerendered -------------------------------------------------------
+
+    use crate::prerender::{answers, requests_in_flight};
+    use crate::prerender::tests::{asked_once, Attaching};
+
+    fn an_answer() -> Result<OpenResponse, ApiError> {
+        answer(200, &[], vec![piece(b"7")])
+    }
+
+    fn sent_so_far() -> usize {
+        STAND_IN.with(|cell| cell.borrow().as_ref().map_or(0, |server| server.sent.len()))
+    }
+
+    #[test]
+    fn what_every_visitor_may_read_is_asked_while_the_page_is_drawn() {
+        let _server = stand_in(vec![an_answer(), an_answer()]);
+        let _attaching = Attaching::begin();
+        assert_eq!(asked_once(send_json::<i32>(Method::GET, "/api/a", None, Auth::Public)), Poll::Ready(Ok(7)));
+        assert_eq!(asked_once(send_bytes(Method::GET, "/api/b", None, Auth::Public)), Poll::Ready(Ok(b"7".to_vec())));
+        assert_eq!(requests_in_flight(), 0);
+    }
+
+    #[test]
+    fn a_request_that_needs_sign_in_or_changes_state_waits_until_the_application_is_attached() {
+        let _server = stand_in(vec![an_answer(), an_answer()]);
+        let attaching = Attaching::begin();
+        let mut signed_in = std::pin::pin!(send_json::<i32>(Method::GET, "/api/mine", None, Auth::Session));
+        let mut change = std::pin::pin!(send_empty(Method::POST, "/api/visits", None, Auth::Public));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(signed_in.as_mut().poll(&mut cx).is_pending());
+        assert!(change.as_mut().poll(&mut cx).is_pending());
+        assert_eq!((sent_so_far(), requests_in_flight()), (0, 0), "nothing is sent, and the page does not wait for it");
+        attaching.end();
+        assert_eq!(signed_in.poll(&mut cx), Poll::Ready(Ok(7)));
+        assert_eq!(change.poll(&mut cx), Poll::Ready(Ok(())));
+        assert_eq!(sent_so_far(), 2);
+    }
+
+    /// The page carries these answers until this is dropped.
+    struct Carrying;
+
+    impl Carrying {
+        fn these(answers: &[(&str, &str)]) -> Carrying {
+            answers::carry_for_tests(answers);
+            Carrying
+        }
+    }
+
+    impl Drop for Carrying {
+        fn drop(&mut self) {
+            answers::carry_for_tests(&[]);
+        }
+    }
+
+    #[test]
+    fn a_page_that_carries_an_answer_gives_it_in_place_of_the_request() {
+        let _server = stand_in(vec![an_answer()]);
+        let _page = Carrying::these(&[("/api/a?b=1", "[3, 4]"), ("/api/none", "")]);
+        let list = || send_json::<Vec<i32>>(Method::GET, "/api/a?b=1", None, Auth::Public);
+        assert_eq!(asked_once(list()), Poll::Ready(Ok(vec![3, 4])));
+        assert_eq!(asked_once(list()), Poll::Ready(Ok(vec![3, 4])), "as often as it is asked");
+        assert_eq!(asked_once(send_empty(Method::GET, "/api/none", None, Auth::Public)), Poll::Ready(Ok(())));
+        assert_eq!((sent_so_far(), requests_in_flight()), (0, 0));
+        // Another address is another request.
+        assert_eq!(asked_once(send_json::<i32>(Method::GET, "/api/a?b=2", None, Auth::Public)), Poll::Ready(Ok(7)));
+        assert_eq!(sent_so_far(), 1);
+    }
+
+    #[test]
+    fn only_a_public_get_that_is_read_as_text_is_answered_by_the_page() {
+        let _server = stand_in(vec![an_answer(), an_answer(), an_answer(), an_answer(), an_answer(), an_answer()]);
+        let _page = Carrying::these(&[("/api/a", "1")]);
+        assert_eq!(block_on(send_json::<i32>(Method::GET, "/api/a", None, Auth::Session)), Ok(7));
+        assert_eq!(block_on(send_json::<i32>(Method::POST, "/api/a", None, Auth::Public)), Ok(7));
+        assert_eq!(block_on(send_json::<i32>(Method::GET, "/api/a", Some("{}".to_string()), Auth::Public)), Ok(7));
+        assert_eq!(block_on(send_empty(Method::HEAD, "/api/a", None, Auth::Public)), Ok(()));
+        assert_eq!(block_on(send_bytes(Method::GET, "/api/a", None, Auth::Public)), Ok(b"7".to_vec()));
+        assert!(block_on(send_stream(Method::GET, "/api/a", None, Auth::Public)).is_ok());
+        assert_eq!(sent_so_far(), 6);
+    }
+
+    #[test]
+    fn what_a_page_is_drawn_from_is_kept_and_what_failed_is_noted() {
+        let not_found = || answer(404, &[], vec![piece(b"")]);
+        let words = || answer(200, &[], vec![piece(b"words")]);
+        let _server = stand_in(vec![an_answer(), an_answer(), words(), not_found(), not_found(), not_found(), an_answer()]);
+        let _attaching = Attaching::begin();
+        let get = |path: &'static str| send_json::<i32>(Method::GET, path, None, Auth::Public);
+        assert_eq!(block_on(get("/api/a")), Ok(7));
+        assert_eq!(block_on(send_bytes(Method::GET, "/api/file", None, Auth::Public)), Ok(b"7".to_vec()));
+        assert_eq!(block_on(get("/api/words")), Err(ApiError::Decode));
+        assert!(block_on(get("/api/gone")).is_err());
+        assert!(block_on(send_stream(Method::GET, "/api/stream", None, Auth::Public)).is_err());
+        let range = ByteRange::From { start: 0 };
+        assert!(block_on(send_range(Method::GET, "/api/part", None, Auth::Public, range)).is_err());
+        assert!(block_on(send_stream_from(Method::GET, "/api/whole", None, Auth::Public, 0)).is_err());
+        let asked = answers::take();
+        let kept: Vec<&str> = asked.answers.iter().map(|(address, _)| address.as_str()).collect();
+        assert_eq!(kept, ["/api/a", "/api/words"], "a file is not carried");
+        let failed: Vec<&str> = asked.failures.iter().map(|failure| failure.address.as_str()).collect();
+        assert_eq!(failed, ["/api/words", "/api/gone", "/api/stream", "/api/part", "/api/whole"]);
+    }
+
+    #[test]
+    fn a_session_is_not_renewed_before_the_application_is_attached() {
+        let _reset = Reset;
+        let attaching = Attaching::begin();
+        let mut refresh = std::pin::pin!(refresh_session());
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(refresh.as_mut().poll(&mut cx).is_pending());
+        attaching.end();
+        assert_eq!(refresh.poll(&mut cx), Poll::Ready(RefreshOutcome::Refused));
+    }
+
+    #[test]
+    fn a_stream_counts_as_a_request_while_a_piece_of_it_is_awaited() {
+        /// Nothing the first time it is asked, then a piece, then nothing again.
+        struct Slow(usize);
+        impl Stream for Slow {
+            type Item = Result<Vec<u8>, ApiError>;
+            fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+                self.0 += 1;
+                if self.0 == 2 {
+                    Poll::Ready(Some(Ok(vec![1])))
+                } else {
+                    Poll::Pending
+                }
+            }
+        }
+        let mut stream = ByteStream::new(Box::pin(Slow(0)), 0, None, None);
+        assert_eq!(requests_in_flight(), 0, "a stream that is only held");
+        assert!(asked_once(stream.next()).is_pending());
+        assert_eq!(requests_in_flight(), 1);
+        assert_eq!(asked_once(stream.next()), Poll::Ready(Some(Ok(vec![1]))));
+        assert_eq!(requests_in_flight(), 0);
+        assert!(asked_once(stream.next()).is_pending());
+        drop(stream);
+        assert_eq!(requests_in_flight(), 0);
+    }
+
+    #[test]
+    fn outside_a_browser_a_request_without_a_backend_says_what_to_set() {
+        let _reset = Reset;
+        reset_for_tests();
+        if std::env::var_os(crate::prerender::backend::ADDRESS_VARIABLE).is_some() {
+            return; // Somebody runs the tests with a backend; `backend` has tests of its own.
+        }
+        let Err(ApiError::NotSent { cause }) = block_on(send_json::<i32>(Method::GET, "/api/a", None, Auth::Public)) else {
+            panic!("it cannot be sent")
+        };
+        assert!(cause.contains(crate::prerender::backend::ADDRESS_VARIABLE), "{cause}");
     }
 }

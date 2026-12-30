@@ -1,13 +1,14 @@
 # The browser-free part of the shared Rust crate of the CodeBrix.WebPlatform web application
-# platform: the types the client code generated from a backend names (the calendar date), and the
+# platform: the types the client code generated from a backend names (the calendar date), the
 # shared timeline (the clock and sound provider traits and their registry) that the platform's
-# family packages meet through. It depends on serde only, so contract types (and the timeline)
-# compile without the browser-bound crate around it - in a native program or test, for example,
-# or in a family package that needs only the timeline. It ships inside the
+# family packages meet through, and whether the application is still being attached to a
+# prerendered page, which such a package waits for before it asks the browser. It depends on serde
+# only, so contract types (and the timeline) compile without the browser-bound crate around it - in
+# a native program or test, for example, or in a family package that needs only these. It ships inside the
 # CodeBrix.WebPlatform.FrontendBuilder NuGet package with the shared crate, is written into each
 # application's frontend with it (platform/codebrix-webplatform/types) and is build output there;
-# the shared crate re-exports it, so `codebrix_webplatform::dates` and
-# `codebrix_webplatform::timeline` are the same modules.
+# the shared crate re-exports it, so `codebrix_webplatform::dates`, `codebrix_webplatform::timeline`
+# and `codebrix_webplatform::attach` are the same modules.
 #
 # THE VERSION IS A CONTRACT: the platform's family crates name this crate by name at an exact
 # version (`codebrix-webplatform-types = "=<version>"`), which the frontend's [patch.crates-io]
@@ -15,10 +16,10 @@
 # family crate paired with an older FrontendBuilder fails with cargo's clear version message.
 [package]
 name = "codebrix-webplatform-types"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 publish = false
-description = "The browser-free types of the CodeBrix.WebPlatform web application platform's shared crate: calendar dates, and the shared timeline's provider traits and registry."
+description = "The browser-free types of the CodeBrix.WebPlatform web application platform's shared crate: calendar dates, the shared timeline's provider traits and registry, and the wait for a prerendered page's attach."
 license = "Apache-2.0"
 
 [dependencies]

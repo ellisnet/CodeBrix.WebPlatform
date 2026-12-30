@@ -18,9 +18,14 @@ license = "Apache-2.0"
 [dependencies]
 codebrix-webplatform = { path = "../codebrix-webplatform" }
 # The Dioxus features an application may switch on. Not offered (and not vendored): fullstack,
-# server, ssr, liveview, desktop, mobile, native - the server is ASP.NET and the frontend talks
-# REST.
+# server, liveview, desktop, mobile, native - the server is ASP.NET and the frontend talks REST -
+# and not `ssr`, which would also switch Dioxus's configuration macros to "server"; the renderer
+# behind it is offered by itself (next).
 dioxus = { version = "=0.7.10", default-features = false, features = ["minimal", "web", "router", "document", "mounted", "asset", "wasm-split"] }
+# Dioxus's HTML renderer: a component tree written as an HTML text, in the browser and in a native
+# build of the same frontend alike (approved by the repository owner, with askama_escape, the one
+# crate it adds). It has no cargo features and no part that is a server's.
+dioxus-ssr = "=0.7.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 web-sys = "0.3"

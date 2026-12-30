@@ -1,3 +1,11 @@
+// ===============================================================================================
+// NOTICE OF CHANGE (Apache License, Version 2.0, section 4(b)): this file is MODIFIED from the
+// crates.io release of wasm-splitter 0.7.10 by the CodeBrix.WebPlatform project. Each changed place
+// carries a comment that starts with "CodeBrix change:".
+// Every change to the crate, with its reason, is recorded in the CodeBrix.WebPlatform repository
+// (https://github.com/ellisnet/CodeBrix.WebPlatform), in
+// src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/wasm-splitter.
+// ===============================================================================================
 use std::{
     cell::Cell,
     ffi::c_void,
@@ -68,8 +76,19 @@ impl std::fmt::Display for SplitLoaderError {
 /// }
 /// ```
 pub struct LazyLoader<Args, Ret> {
-    imported: unsafe extern "C" fn(arg: Args) -> Ret,
+    // CodeBrix change: which kind of function it is, so that each is called as what it is.
+    function: LoaderFunction<Args, Ret>,
     key: &'static LocalKey<LazySplitLoader>,
+}
+
+// CodeBrix change: the function of a loader. The import of a split module follows the C calling
+// convention, because the macro that writes it declares it so; the function of a loader that is
+// already resolved is an ordinary Rust function. Calling a Rust function through a C function
+// pointer is undefined behaviour: the two conventions pass by-value arguments and results in
+// different places, so the function reads something else than it was given.
+enum LoaderFunction<Args, Ret> {
+    Imported(unsafe extern "C" fn(arg: Args) -> Ret),
+    Preloaded(fn(Args) -> Ret),
 }
 
 impl<Args, Ret> LazyLoader<Args, Ret> {
@@ -83,20 +102,22 @@ impl<Args, Ret> LazyLoader<Args, Ret> {
         imported: unsafe extern "C" fn(arg: Args) -> Ret,
         key: &'static LocalKey<LazySplitLoader>,
     ) -> Self {
-        Self { imported, key }
+        // CodeBrix change: the kind of function is kept with it.
+        Self {
+            function: LoaderFunction::Imported(imported),
+            key,
+        }
     }
 
     /// Create a new lazy loader that is already resolved.
     pub const fn preloaded(f: fn(Args) -> Ret) -> Self {
-        let imported =
-            unsafe { std::mem::transmute::<fn(Args) -> Ret, unsafe extern "C" fn(Args) -> Ret>(f) };
-
         thread_local! {
             static LAZY: LazySplitLoader = LazySplitLoader::preloaded();
         };
 
+        // CodeBrix change: kept as the Rust function it is, not made a C one.
         Self {
-            imported,
+            function: LoaderFunction::Preloaded(f),
             key: &LAZY,
         }
     }
@@ -112,8 +133,26 @@ impl<Args, Ret> LazyLoader<Args, Ret> {
             return Err(SplitLoaderError::FailedToLoad);
         };
 
-        Ok(unsafe { (self.imported)(args) })
+        // CodeBrix change: each kind of function is called in its own calling convention.
+        Ok(match self.function {
+            LoaderFunction::Imported(imported) => unsafe { imported(args) },
+            LoaderFunction::Preloaded(function) => function(args),
+        })
     }
+}
+
+// CodeBrix change: how many split modules are being loaded.
+thread_local! {
+    static LOADS_UNDER_WAY: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many split modules are being loaded on this thread: asked for, and not there yet. Zero off
+/// the browser, where nothing is split.
+///
+/// A module whose download failed stays counted, because the splitter's JavaScript reports only
+/// success (the code that asked for it waits for ever too); whoever waits for zero needs a limit.
+pub fn loads_under_way() -> usize {
+    LOADS_UNDER_WAY.with(Cell::get)
 }
 
 type Lazy = async_once_cell::Lazy<bool, SplitLoaderFuture>;
@@ -185,6 +224,8 @@ impl Future for SplitLoaderFuture {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<bool> {
         unsafe extern "C" fn load_callback(loader: *const c_void, success: bool) {
+            // CodeBrix change: this one is no longer on its way.
+            LOADS_UNDER_WAY.with(|loads| loads.set(loads.get().saturating_sub(1)));
             let loader = unsafe { Rc::from_raw(loader as *const SplitLoader) };
             loader.state.set(SplitLoaderState::Completed(success));
             if let Some(waker) = loader.waker.take() {
@@ -196,6 +237,8 @@ impl Future for SplitLoaderFuture {
             SplitLoaderState::Deferred(load) => {
                 self.loader.state.set(SplitLoaderState::Pending);
                 self.loader.waker.set(Some(cx.waker().clone()));
+                // CodeBrix change: counted from here until the callback.
+                LOADS_UNDER_WAY.with(|loads| loads.set(loads.get() + 1));
                 unsafe {
                     load(
                         load_callback,

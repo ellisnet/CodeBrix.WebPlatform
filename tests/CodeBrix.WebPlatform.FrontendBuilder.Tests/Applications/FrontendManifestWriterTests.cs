@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.Core.Routes;
 using CodeBrix.WebPlatform.FrontendBuilder.Applications;
 using CodeBrix.WebPlatform.FrontendBuilder.Tests.Helpers;
 using SilverAssertions;
@@ -26,6 +28,47 @@ public class FrontendManifestWriterTests
         text.Should().Contain("\n[[application]]\nname = \"app\"\ndefault = true\nfolder = \"\"\n");
         text.Should().Contain("\n[[application]]\nname = \"sales\"\ndefault = false\nfolder = \"sales\"\n");
         text.Should().NotContain("\r");
+    }
+
+    [Fact]
+    public void Create_without_route_tables_writes_exactly_the_applications()
+        => FrontendManifestWriter.Create(FrontendApplicationSet.FromNames(new[] { null, "sales" })).Should().Be(
+            "# Written by CodeBrix.WebPlatform.FrontendBuilder when the frontend is built: the frontend\n"
+            + "# applications in this folder, for the backend that serves them.\n"
+            + "# Build output: never edit it and do not commit it; every build writes it anew.\n"
+            + "written-by = \"CodeBrix.WebPlatform.FrontendBuilder\"\nformat = 1\n"
+            + "\n[[application]]\nname = \"app\"\ndefault = true\nfolder = \"\"\n"
+            + "\n[[application]]\nname = \"sales\"\ndefault = false\nfolder = \"sales\"\n");
+
+    [Fact]
+    public void Create_writes_the_route_table_of_an_application_that_has_one_below_it()
+    {
+        //Arrange
+        var table = new FrontendRouteTable(
+            new FrontendRouteDeclaration[]
+            {
+                new() { Text = "/app/help", Name = "Route::Help", Marking = FrontendRouteMarking.Include },
+                new() { Text = "/app", Name = "Route::App" },
+                new() { Text = "/sign-in", Marking = FrontendRouteMarking.LeaveOut, PreRenderOff = true },
+                new() { Text = "/old", Name = "Route::App", IsRedirect = true },
+                new() { Text = "/a\"b\\", Name = "Route::Quoted", Marking = FrontendRouteMarking.Disallow },
+            },
+            new[] { "/app" },
+            new[] { "/sign-in", "/app/help" });
+        var applications = new FrontendApplicationSet(FrontendApplicationSet.FromNames(new[] { null, "sales" }), new Dictionary<string, FrontendRouteTable> { ["app"] = table });
+
+        //Act
+        var text = FrontendManifestWriter.Create(applications);
+
+        //Assert
+        text.Should().EndWith("\n[[application]]\nname = \"app\"\ndefault = true\nfolder = \"\"\n"
+            + "signed-in-areas = [\"/app\"]\npre-render-off-areas = [\"/sign-in\", \"/app/help\"]\n"
+            + "\n[[application.route]]\ntext = \"/app/help\"\nname = \"Route::Help\"\nsitemap = \"include\"\n"
+            + "\n[[application.route]]\ntext = \"/app\"\nname = \"Route::App\"\n"
+            + "\n[[application.route]]\ntext = \"/sign-in\"\nsitemap = \"leave_out\"\npre-render-off = true\n"
+            + "\n[[application.route]]\ntext = \"/old\"\nname = \"Route::App\"\nredirect = true\n"
+            + "\n[[application.route]]\ntext = \"/a\\\"b\\\\\"\nname = \"Route::Quoted\"\nsitemap = \"disallow\"\n"
+            + "\n[[application]]\nname = \"sales\"\ndefault = false\nfolder = \"sales\"\n");
     }
 
     [Fact]

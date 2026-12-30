@@ -16,6 +16,8 @@ conventions the code blocks follow.
 
 - [BLUEPRINTS-AppStructureAndStartup.md](BLUEPRINTS-AppStructureAndStartup.md) - what an application is made of, the place to start
 - [BLUEPRINTS-ProjectLayoutAndBuild.md](BLUEPRINTS-ProjectLayoutAndBuild.md) - the build program options the samples do set
+- [BLUEPRINTS-RobotsAndSitemap.md](BLUEPRINTS-RobotsAndSitemap.md) - `robots.txt` and the sitemap, as patterns
+- [BLUEPRINTS-PrerenderedPages.md](BLUEPRINTS-PrerenderedPages.md) - prerendered pages, as patterns
 - [BLUEPRINTS-FilesAndFileSources.md](BLUEPRINTS-FilesAndFileSources.md) - the files and file sources the samples do serve
 - [BLUEPRINTS-SecurityAndAuth.md](BLUEPRINTS-SecurityAndAuth.md) - the sign-in, session and header rules the samples do show
 - [BLUEPRINTS-PostgreSqlDataAccess.md](BLUEPRINTS-PostgreSqlDataAccess.md) - the database access the samples do show
@@ -114,6 +116,11 @@ conventions the code blocks follow.
 - Reading XML in the frontend with the platform's `roxmltree` crate, and
   compressing or decompressing DEFLATE, zlib and gzip data with its `flate2`
   crate (the AGENT-README section THE PLATFORM'S CRATES documents them).
+- Structured data and link previews for search engines and social sites
+  (JSON-LD, Open Graph elements), and one page in several languages with links
+  between them; head elements themselves are in BLUEPRINTS-PrerenderedPages.md.
+- Pages created between two builds of the site, brought into the sitemap or
+  prerendered without a new release build.
 - Preferences remembered in the browser's storage between visits (a list's
   grouping, a page size), and state several applications of one site share
   that way.

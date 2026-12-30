@@ -5,7 +5,8 @@
 //! type per SignalR hub); an application's own pages use [`dates`], [`query`] and [`browser`]
 //! directly, and [`signalr`] for anything the generated hub types do not offer.
 //!
-//! An application sets the crate up once, on its first render, with ONE call: the generated
+//! An application starts with [`launch`], in the browser and on the machine that draws its pages ahead
+//! of time alike. It sets the crate up once, on its first render, with ONE call: the generated
 //! `configure_platform` (in the client code generated from its backend), which fills in what the
 //! backend declares - its request marker and where an expired session is renewed - and calls
 //! [`configure`] with a [`PlatformConfig`]. That sets up the REST client and the SignalR client
@@ -20,16 +21,37 @@
 //! graphics library) find each other without naming each other. Nothing is registered unless an
 //! application uses such a package, and then nothing else in the platform changes. Like [`dates`],
 //! it is the module of the browser-free types crate, re-exported: one module, one registry.
+//!
+//! [`attach`] says whether the application is still being attached to a prerendered page: a page
+//! the application itself drew ahead of time, on the machine that built the site ([`browser`] has
+//! the rule for such pages, [`prerender`] the crate's part). It is the types crate's module too, so
+//! the family's packages wait for the same moment.
+//!
+//! [`macro@Sitemap`] is a derive for the router's route enum, beside `Routable`: it makes the
+//! routes, with the application's markings, known to the frontend build ([`sitemap`]).
 
 pub mod api;
 mod app_runtime;
 pub mod browser;
+mod launch;
+#[cfg(any(feature = "prerender", not(target_arch = "wasm32")))]
+pub mod prerender;
+#[cfg(not(any(feature = "prerender", not(target_arch = "wasm32"))))]
+#[path = "prerender/off.rs"]
+mod prerender;
 pub mod query;
 pub mod setup;
 pub mod signalr;
+pub mod sitemap;
 
-pub use codebrix_webplatform_types::{dates, timeline};
+pub use codebrix_webplatform_types::{attach, dates, timeline};
+pub use launch::launch;
 pub use setup::{configure, PlatformConfig};
+pub use sitemap::Sitemap;
+
+// The derive names this crate from outside; the tests in this crate use the derive.
+#[cfg(test)]
+extern crate self as codebrix_webplatform;
 
 #[cfg(test)]
 mod tests {

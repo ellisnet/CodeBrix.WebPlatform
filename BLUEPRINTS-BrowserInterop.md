@@ -45,6 +45,7 @@ conventions the code blocks follow.
 ## Related blueprints
 
 - [BLUEPRINTS-ProjectLayoutAndBuild.md](BLUEPRINTS-ProjectLayoutAndBuild.md) - the frontend's Cargo.toml, where the web-sys features are switched on
+- [BLUEPRINTS-PrerenderedPages.md](BLUEPRINTS-PrerenderedPages.md) - when code may ask the browser on a page that arrived already drawn
 - [BLUEPRINTS-StateAndDataFlow.md](BLUEPRINTS-StateAndDataFlow.md) - the signals these helpers set, and the registry that page elements cue effects through
 - [BLUEPRINTS-RoutingAndNavigation.md](BLUEPRINTS-RoutingAndNavigation.md) - the address the page was opened at, kept before the router rewrites it
 - [BLUEPRINTS-SecurityAndAuth.md](BLUEPRINTS-SecurityAndAuth.md) - the Content-Security-Policy these recipes are written to respect
@@ -106,8 +107,13 @@ pub fn prepare_document() {
 The web-sys features this needs are named in the frontend's own `Cargo.toml`
 (see "Write the frontend's Cargo.toml" in BLUEPRINTS-ProjectLayoutAndBuild.md).
 
-**Watch for.** Every call returns an `Option` or a `Result` that is ignored on
-purpose: a missing element should not panic the page.
+**Watch for.**
+- Every call returns an `Option` or a `Result` that is ignored on purpose: a
+  missing element should not panic the page.
+- On a site whose pages are prerendered, set the classes with
+  `browser::set_document_classes(html, body)` of the shared crate instead: it
+  writes them into the page the server sends ("Set the title, the classes and
+  the head elements" in BLUEPRINTS-PrerenderedPages.md).
 
 ### Give every page its own title through one small component
 

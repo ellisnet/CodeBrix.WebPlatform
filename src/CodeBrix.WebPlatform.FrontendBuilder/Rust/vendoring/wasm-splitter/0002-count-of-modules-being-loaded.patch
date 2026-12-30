@@ -1,0 +1,42 @@
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -133,6 +133,20 @@
+     }
+ }
+ 
++// CodeBrix change: how many split modules are being loaded.
++thread_local! {
++    static LOADS_UNDER_WAY: Cell<usize> = const { Cell::new(0) };
++}
++
++/// How many split modules are being loaded on this thread: asked for, and not there yet. Zero off
++/// the browser, where nothing is split.
++///
++/// A module whose download failed stays counted, because the splitter's JavaScript reports only
++/// success (the code that asked for it waits for ever too); whoever waits for zero needs a limit.
++pub fn loads_under_way() -> usize {
++    LOADS_UNDER_WAY.with(Cell::get)
++}
++
+ type Lazy = async_once_cell::Lazy<bool, SplitLoaderFuture>;
+ type LoadCallbackFn = unsafe extern "C" fn(*const c_void, bool) -> ();
+ type LoadFn = unsafe extern "C" fn(LoadCallbackFn, *const c_void) -> ();
+@@ -202,6 +216,8 @@
+ 
+     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<bool> {
+         unsafe extern "C" fn load_callback(loader: *const c_void, success: bool) {
++            // CodeBrix change: this one is no longer on its way.
++            LOADS_UNDER_WAY.with(|loads| loads.set(loads.get().saturating_sub(1)));
+             let loader = unsafe { Rc::from_raw(loader as *const SplitLoader) };
+             loader.state.set(SplitLoaderState::Completed(success));
+             if let Some(waker) = loader.waker.take() {
+@@ -213,6 +229,8 @@
+             SplitLoaderState::Deferred(load) => {
+                 self.loader.state.set(SplitLoaderState::Pending);
+                 self.loader.waker.set(Some(cx.waker().clone()));
++                // CodeBrix change: counted from here until the callback.
++                LOADS_UNDER_WAY.with(|loads| loads.set(loads.get() + 1));
+                 unsafe {
+                     load(
+                         load_callback,

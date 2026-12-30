@@ -1,3 +1,11 @@
+// ===============================================================================================
+// NOTICE OF CHANGE (Apache License, Version 2.0, section 4(b)): this file is MODIFIED from the
+// crates.io release of dioxus-web 0.7.10 by the CodeBrix.WebPlatform project. Each changed place
+// carries a comment that starts with "CodeBrix change:".
+// Every change to the crate, with its reason, is recorded in the CodeBrix.WebPlatform repository
+// (https://github.com/ellisnet/CodeBrix.WebPlatform), in
+// src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/dioxus-web.
+// ===============================================================================================
 use crate::dom::WebsysDom;
 use dioxus_core::{
     AttributeValue, ElementId, Template, TemplateAttribute, TemplateNode, WriteMutations,
@@ -82,11 +90,12 @@ impl WebsysDom {
 
     #[inline]
     fn skip_mutations(&self) -> bool {
-        #[cfg(feature = "hydrate")]
+        // CodeBrix change: also for the attach mode.
+        #[cfg(any(feature = "hydrate", feature = "attach"))]
         {
             self.skip_mutations
         }
-        #[cfg(not(feature = "hydrate"))]
+        #[cfg(not(any(feature = "hydrate", feature = "attach")))]
         {
             false
         }
@@ -96,6 +105,9 @@ impl WebsysDom {
 impl WriteMutations for WebsysDom {
     fn append_children(&mut self, id: ElementId, m: usize) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.append_children(id.0 as u32, m);
             return;
         }
         self.interpreter.append_children(id.0 as u32, m as u16)
@@ -103,6 +115,9 @@ impl WriteMutations for WebsysDom {
 
     fn assign_node_id(&mut self, path: &'static [u8], id: ElementId) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.assign_node_id(path, id.0 as u32);
             return;
         }
         self.interpreter
@@ -111,6 +126,9 @@ impl WriteMutations for WebsysDom {
 
     fn create_placeholder(&mut self, id: ElementId) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.create_placeholder(id.0 as u32);
             return;
         }
         self.interpreter.create_placeholder(id.0 as u32)
@@ -118,6 +136,9 @@ impl WriteMutations for WebsysDom {
 
     fn create_text_node(&mut self, value: &str, id: ElementId) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.create_text_node(id.0 as u32);
             return;
         }
         self.interpreter.create_text_node(value, id.0 as u32)
@@ -125,6 +146,9 @@ impl WriteMutations for WebsysDom {
 
     fn load_template(&mut self, template: Template, index: usize, id: ElementId) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.load_template(&template.roots[index], id.0 as u32);
             return;
         }
         let tmpl_id = self.templates.get(&template).cloned().unwrap_or_else(|| {
@@ -144,6 +168,9 @@ impl WriteMutations for WebsysDom {
 
     fn replace_node_with(&mut self, id: ElementId, m: usize) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.replace_node_with(id.0 as u32, m);
             return;
         }
         self.interpreter.replace_with(id.0 as u32, m as u16)
@@ -151,6 +178,9 @@ impl WriteMutations for WebsysDom {
 
     fn replace_placeholder_with_nodes(&mut self, path: &'static [u8], m: usize) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.replace_placeholder_with_nodes(path, m);
             return;
         }
         self.interpreter
@@ -159,6 +189,9 @@ impl WriteMutations for WebsysDom {
 
     fn insert_nodes_after(&mut self, id: ElementId, m: usize) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.insert_nodes_after(id.0 as u32, m);
             return;
         }
         self.interpreter.insert_after(id.0 as u32, m as u16)
@@ -166,6 +199,9 @@ impl WriteMutations for WebsysDom {
 
     fn insert_nodes_before(&mut self, id: ElementId, m: usize) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.insert_nodes_before(id.0 as u32, m);
             return;
         }
         self.interpreter.insert_before(id.0 as u32, m as u16)
@@ -248,6 +284,9 @@ impl WriteMutations for WebsysDom {
 
     fn remove_node(&mut self, id: ElementId) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.remove_node(id.0 as u32);
             return;
         }
         self.interpreter.remove(id.0 as u32)
@@ -255,6 +294,9 @@ impl WriteMutations for WebsysDom {
 
     fn push_root(&mut self, id: ElementId) {
         if self.skip_mutations() {
+            // CodeBrix change: the attach mode keeps account of what is skipped.
+            #[cfg(feature = "attach")]
+            self.drawn.push_root(id.0 as u32);
             return;
         }
         self.interpreter.push_root(id.0 as u32)

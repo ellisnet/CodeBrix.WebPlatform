@@ -1,0 +1,24 @@
+# The derive macros of the CodeBrix.WebPlatform web application platform: `Sitemap`, which stands
+# beside `Routable` on a router's route enum and carries the enum's route table, with the
+# application's markings, out to the frontend build (the derive plants it in cargo's own output, and
+# the build takes it out of what ships). A crate of its own because Rust allows procedural macros in
+# no other kind. It ships inside the CodeBrix.WebPlatform.FrontendBuilder NuGet package with the
+# shared crate, is written into each application's frontend with it
+# (platform/codebrix-webplatform/macros) and is build output there; the shared crate re-exports what
+# it holds, so a frontend writes `use codebrix_webplatform::Sitemap;` and never names this crate.
+[package]
+name = "codebrix-webplatform-macros"
+version = "1.0.0"
+edition = "2021"
+publish = false
+description = "The derive macros of the CodeBrix.WebPlatform web application platform's shared crate: the route table of a router's route enum, with its markings, for the frontend build."
+license = "Apache-2.0"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+# The versions are the platform's: the crates every frontend already compiles for Dioxus's macros.
+proc-macro2 = "1"
+quote = "1"
+syn = "2"

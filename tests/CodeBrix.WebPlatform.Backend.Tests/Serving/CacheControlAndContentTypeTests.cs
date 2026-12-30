@@ -58,6 +58,35 @@ public class CacheControlAndContentTypeTests
     }
 
     [Theory]
+    [InlineData("/robots.txt", "text/plain; charset=utf-8")]
+    [InlineData("/sitemap.xml", "text/xml; charset=utf-8")]
+    [InlineData("/sitemap-app.xml", "text/xml; charset=utf-8")]
+    [InlineData("/sitemap-sales-2.xml", "text/xml; charset=utf-8")]
+    public async Task files_for_search_engines_at_the_top_of_the_built_frontend_are_served_with_their_types_and_copies(string path, string contentType)
+    {
+        //Arrange
+        await using var host = await BackendHost.StartAsync(root =>
+        {
+            WriteFiles(root);
+            root.WriteWithCopies(path.Substring(1), Script);
+        });
+        using var client = host.CreateClient();
+
+        //Act
+        var plain = await client.SendAsync("GET", path);
+        var compressed = await client.SendWithAsync("GET", path, ("Accept-Encoding", "gzip"));
+
+        //Assert
+        plain.StatusCode.Should().Be(HttpStatusCode.OK);
+        plain.Header("Content-Type").Should().Be(contentType);
+        plain.Header("Cache-Control").Should().Be("no-cache");
+        (await plain.BytesAsync()).Should().Equal(Script);
+        compressed.Coding().Should().Be("gzip");
+        compressed.Header("Content-Type").Should().Be(contentType);
+        (await compressed.DecodedAsync()).Should().Equal(Script);
+    }
+
+    [Theory]
     [InlineData("/" + HashedScript, "public, max-age=31536000, immutable")]
     [InlineData("/assets/tailwind-dxh4dbaa652a61bf1.css", "public, max-age=31536000, immutable")]
     [InlineData("/app.wasm", "no-cache")]

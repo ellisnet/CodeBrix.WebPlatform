@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.Core.PreRendering;
+using CodeBrix.WebPlatform.Core.Routes;
 using CodeBrix.WebPlatform.FrontendBuilder.Internal;
 
 namespace CodeBrix.WebPlatform.FrontendBuilder.Applications;
@@ -28,16 +30,17 @@ internal static class BuiltFrontendWriter
     /// </summary>
     /// <param name="directory">The built frontend folder, as a full path; created when missing.</param>
     /// <param name="sites">Each application with the folder dx built its site into.</param>
+    /// <param name="routeTables">The route tables to record in the manifest, by application name; <c>null</c> for none.</param>
     /// <returns>The number of files copied for each application, in order.</returns>
     /// <exception cref="FrontendBuildException">The root application's site has an entry with
-    /// the name of another application.</exception>
-    internal static IReadOnlyList<int> Write(string directory, IReadOnlyList<(FrontendApplication Application, string Site)> sites)
+    /// the name of another application, or a site has one with the name of the folder of the
+    /// prerendered pages.</exception>
+    internal static IReadOnlyList<int> Write(string directory, IReadOnlyList<(FrontendApplication Application, string Site)> sites, IReadOnlyDictionary<string, FrontendRouteTable> routeTables = null)
     {
-        var applications = new FrontendApplicationSet(sites.Select(s => s.Application));
-        var root = sites.FirstOrDefault(s => s.Application.IsDefault);
-        if (root.Site != null)
+        var applications = new FrontendApplicationSet(sites.Select(s => s.Application), routeTables);
+        foreach (var (application, site) in sites)
         {
-            RequireNoClash(root.Site, applications);
+            RequireNoClash(application, site, applications);
         }
 
         Directory.CreateDirectory(directory);
@@ -68,19 +71,18 @@ internal static class BuiltFrontendWriter
     /// every registered application.
     /// </summary>
     /// <param name="directory">The built frontend folder, as a full path; created when missing.</param>
-    /// <param name="applications">Every registered application.</param>
+    /// <param name="applications">Every registered application, with the route tables to record in the manifest.</param>
     /// <param name="application">The application that was built.</param>
     /// <param name="site">The folder dx built its site into.</param>
+    /// <param name="keep">Names of files at the folder's top that a build of the root application
+    /// leaves there as well (<see cref="SiteFiles.SiteFilesStep.KeptFiles"/>); <c>null</c> for none.</param>
     /// <returns>The number of files copied.</returns>
     /// <exception cref="FrontendBuildException">The root application's site has an entry with
-    /// the name of another application.</exception>
-    internal static int WriteOne(string directory, FrontendApplicationSet applications, FrontendApplication application, string site)
+    /// the name of another application, or a site has one with the name of the folder of the
+    /// prerendered pages.</exception>
+    internal static int WriteOne(string directory, FrontendApplicationSet applications, FrontendApplication application, string site, IReadOnlyCollection<string> keep = null)
     {
-        if (application.IsDefault)
-        {
-            RequireNoClash(site, applications);
-        }
-
+        RequireNoClash(application, site, applications);
         Directory.CreateDirectory(directory);
         int count;
         if (application.IsDefault)
@@ -89,7 +91,7 @@ internal static class BuiltFrontendWriter
             foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
             {
                 var name = Path.GetFileName(entry);
-                if (BuildOutputFolder.IsIgnoreFile(entry) || name == FrontendManifest.FileName || (named.Contains(name) && Directory.Exists(entry)))
+                if (BuildOutputFolder.IsIgnoreFile(entry) || name == FrontendManifest.FileName || (named.Contains(name) && Directory.Exists(entry)) || (keep != null && keep.Contains(name)))
                 {
                     continue;
                 }
@@ -111,11 +113,18 @@ internal static class BuiltFrontendWriter
         return count;
     }
 
-    private static void RequireNoClash(string rootSite, FrontendApplicationSet applications)
+    private static void RequireNoClash(FrontendApplication application, string site, FrontendApplicationSet applications)
     {
-        foreach (var named in applications.Named)
+        var reserved = Directory.EnumerateFileSystemEntries(site).Select(Path.GetFileName).FirstOrDefault(PreRenderedPages.IsInFolder);
+        if (reserved != null)
         {
-            if (File.Exists(Path.Combine(rootSite, named.Folder)) || Directory.Exists(Path.Combine(rootSite, named.Folder)))
+            throw new FrontendBuildException(
+                $"The site of {ApplicationPlan.Describe(application)} has an entry named '{reserved}', which is the name of the folder the platform keeps an application's prerendered pages in; the backend never serves anything under that name. Rename the entry in the frontend's public or assets folder.");
+        }
+
+        foreach (var named in application.IsDefault ? applications.Named : Array.Empty<FrontendApplication>())
+        {
+            if (File.Exists(Path.Combine(site, named.Folder)) || Directory.Exists(Path.Combine(site, named.Folder)))
             {
                 throw new FrontendBuildException(
                     $"The site of the root application has an entry named '{named.Folder}', which is also the name of an application. Rename that application or the entry.");

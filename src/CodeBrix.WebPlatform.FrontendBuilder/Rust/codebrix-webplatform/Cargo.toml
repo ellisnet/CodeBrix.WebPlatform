@@ -22,11 +22,15 @@ serde_json = "1"
 # The browser-free types (the calendar date), a crate of their own in the folder beside this one's
 # source, so that the generated contract types compile without this crate; re-exported as `dates`.
 codebrix-webplatform-types = { path = "types" }
+# The derive macros (`Sitemap`), a crate of their own in the folder beside this one's source because
+# Rust allows them in no other kind; re-exported, so that a frontend names this crate only.
+codebrix-webplatform-macros = { path = "macros" }
 # The browser bindings the crate uses. CloseEvent, Document, Event, EventTarget, MessageEvent,
-# VisibilityState and WebSocket are for the SignalR client (src/signalr).
+# VisibilityState and WebSocket are for the SignalR client (src/signalr); Element and HtmlElement for
+# the classes of <html> and <body>.
 web-sys = { version = "0.3", features = [
-    "CloseEvent", "Document", "Event", "EventTarget", "Location", "MessageEvent", "VisibilityState",
-    "WebSocket", "Window",
+    "CloseEvent", "Document", "Element", "Event", "EventTarget", "HtmlElement", "Location",
+    "MessageEvent", "VisibilityState", "WebSocket", "Window",
 ] }
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
@@ -34,3 +38,43 @@ wasm-bindgen-futures = "0.4"
 # futures-core's `Stream` trait for hub streams.
 wasm-bindgen = "0.2"
 futures-core = "0.3"
+
+# For pages that are prerendered, brought in by the feature `prerender` alone. In the browser: the
+# mode of the platform's dioxus-web that attaches the application to such a page, and the count of
+# the pieces of the application that are being loaded.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+dioxus-web = { version = "=0.7.10", default-features = false, optional = true }
+wasm-splitter = { version = "=0.7.10", optional = true }
+
+# On the machine that builds the site, for the renderer (src/prerender/renderer): Dioxus's `Document`,
+# through which a page asks for its head elements, its `History`, through which the router learns the
+# page's address, and its HTML renderer; and the runtime the REST client's requests run in there
+# (reqwest brings it in any case, and so does the renderer's clock).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dioxus-document = { version = "=0.7.10", default-features = false, optional = true }
+dioxus-history = { version = "=0.7.10", default-features = false, optional = true }
+dioxus-ssr = { version = "=0.7.10", default-features = false, optional = true }
+tokio = { version = "1", default-features = false, features = ["net", "rt", "time"], optional = true }
+
+[dev-dependencies]
+# The tests of the `Sitemap` derive read real route enums, so they need the router.
+dioxus = { version = "=0.7.10", default-features = false, features = ["router"] }
+# The tests of what a prerendered page needs draw pages and write them as HTML, hold the attach's
+# account of the nodes' numbers against a model of the page, and call a lazily loaded piece as it is
+# called outside a browser.
+dioxus-document = { version = "=0.7.10", default-features = false }
+dioxus-history = { version = "=0.7.10", default-features = false }
+dioxus-ssr = { version = "=0.7.10", default-features = false }
+dioxus-web = { version = "=0.7.10", default-features = false, features = ["attach"] }
+tokio = { version = "1", default-features = false, features = ["net", "rt", "time"] }
+wasm-splitter = "=0.7.10"
+
+[features]
+# Prerendered pages (src/prerender). OFF unless an application's pages are prerendered: the platform's
+# frontend build switches it on for those, in both builds of the application, and a frontend's own
+# Cargo.toml need not name it. Without it the browser build has nothing of prerendering in it.
+prerender = [
+    "dep:dioxus-document", "dep:dioxus-history", "dep:dioxus-ssr", "dep:dioxus-web", "dep:tokio",
+    "dep:wasm-splitter", "dioxus-web/attach", "web-sys/HtmlImageElement", "web-sys/Node",
+    "web-sys/NodeList", "web-sys/TreeWalker",
+]

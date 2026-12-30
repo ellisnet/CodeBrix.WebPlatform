@@ -1,0 +1,42 @@
+diff -ruN a/src/history.rs b/src/history.rs
+--- a/src/history.rs
++++ b/src/history.rs
+@@ -87,7 +87,8 @@
+     }
+ 
+     fn handle_nav(&self) {
+-        if self.do_scroll_restoration {
++        // CodeBrix change: not while a page that arrived with its HTML is being attached.
++        if self.do_scroll_restoration && !visitor_is_reading() {
+             self.window.scroll_to_with_x_and_y(0.0, 0.0)
+         }
+     }
+@@ -258,7 +259,8 @@
+     }
+ 
+     fn handle_nav(&self) {
+-        if self.do_scroll_restoration {
++        // CodeBrix change: not while a page that arrived with its HTML is being attached.
++        if self.do_scroll_restoration && !visitor_is_reading() {
+             self.window.scroll_to_with_x_and_y(0.0, 0.0)
+         }
+     }
+@@ -344,6 +346,18 @@
+     }
+ }
+ 
++// CodeBrix change: this function is new.
++/// Whether the page has been on screen since before the application was there, and the application
++/// is not attached to it yet. The visitor may have scrolled, or the browser may have gone to the part
++/// of the page that the address names. The router puts the address into the route's own form when it
++/// starts, which is a `replace` like any other, but leads nowhere: the page has to stay where it is.
++fn visitor_is_reading() -> bool {
++    #[cfg(feature = "attach")]
++    return crate::attach::attaching();
++    #[cfg(not(feature = "attach"))]
++    return false;
++}
++
+ #[derive(Clone, Copy, Debug, Default)]
+ pub(crate) struct ScrollPosition {
+     pub x: f64,

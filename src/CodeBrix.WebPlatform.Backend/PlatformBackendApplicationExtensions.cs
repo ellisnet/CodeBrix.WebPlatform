@@ -30,7 +30,9 @@ public static class PlatformBackendApplicationExtensions
     /// the offline file is in the web root the backend is offline
     /// (<see cref="PlatformBackendPaths.OfflineFileName"/>). Call it early: after <c>builder.Build()</c> and anything that must see every answer (<c>UseHsts</c>, for
     /// example), and BEFORE the application's own <c>UseRouting</c>, rate limiter,
-    /// authentication, authorization, <c>MapControllers</c> and hubs.
+    /// authentication, authorization, <c>MapControllers</c> and hubs. In a start for prerendering
+    /// (<see cref="PlatformBackendStart.IsForPreRendering"/>) the built frontend is not looked at
+    /// and the backend is never offline.
     /// </summary>
     /// <param name="app">The application.</param>
     /// <returns>The same application.</returns>
@@ -106,13 +108,19 @@ public static class PlatformBackendApplicationExtensions
         var fileSources = app.Services.GetRequiredService<FileSourceRegistry>();
         FileSourceServing.CheckOptions(fileSources, options);
         var builtFrontendPath = Path.GetFullPath(Path.Combine(environment.ContentRootPath, BuiltFrontend.FolderName));
-        if (options.ServeFrontendApplications && readManifest)
+        //Started by the frontend build for the pages it prerenders: what an earlier build left there is about to be replaced, and must not stop this start.
+        var isForPreRendering = app.Services.GetService<PreRenderingRun>() != null;
+        if (isForPreRendering)
+        {
+            applications = null;
+        }
+        else if (options.ServeFrontendApplications && readManifest)
         {
             applications = FrontendManifestReader.Read(builtFrontendPath);
         }
 
         IFileProvider builtFiles = new NullFileProvider();
-        if (Directory.Exists(builtFrontendPath))
+        if (!isForPreRendering && Directory.Exists(builtFrontendPath))
         {
             var physical = new PhysicalFileProvider(builtFrontendPath);
             app.Lifetime.ApplicationStopped.Register(physical.Dispose);
@@ -130,7 +138,7 @@ public static class PlatformBackendApplicationExtensions
         }
 
         var files = new FrontendFileProvider(builtFiles, builtFrontendPath, webRootFiles, options.FilePrecedence);
-        var offlineFile = new OfflineFile(webRootFiles);
+        var offlineFile = new OfflineFile(isForPreRendering ? new NullFileProvider() : webRootFiles);
 
         if (options.CompressResponses != ResponseCompression.None)
         {
@@ -178,9 +186,16 @@ public static class PlatformBackendApplicationExtensions
             var staticFiles = FrontendServing.CreateStaticFileOptions(files, files, contentTypes, hashedCacheControl, unhashedCacheControl);
             void UseFiles(IApplicationBuilder builder)
                 => FrontendServing.UseFiles(builder, staticFiles, files, options.ServePrecompressedFiles, hashedCacheControl, unhashedCacheControl);
+            var pages = FrontendFileProvider.WithPreRenderedPages(builtFiles, builtFrontendPath);
+            var pageFiles = FrontendServing.CreateStaticFileOptions(pages, pages, contentTypes, hashedCacheControl, unhashedCacheControl);
+            void UsePreRenderedPages(IApplicationBuilder builder)
+                => FrontendServing.UseFiles(builder, pageFiles, pages, options.ServePrecompressedFiles, hashedCacheControl, unhashedCacheControl);
             UseFiles(app);
-            FrontendServing.MapFallbacks(app, applications, UseFiles);
-            FrontendServing.Describe(applications, files, options.FilePrecedence, logger);
+            FrontendServing.MapFallbacks(app, applications, files, UseFiles, UsePreRenderedPages, options.TreatCatchAllRouteAsNotFound);
+            if (!isForPreRendering)
+            {
+                FrontendServing.Describe(applications, files, options.FilePrecedence, logger);
+            }
         }
 
         var fileSourceCompression = options.CompressResponses == ResponseCompression.None

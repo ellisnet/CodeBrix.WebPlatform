@@ -6,7 +6,7 @@ namespace CodeBrix.WebPlatform.FrontendBuilder.Tests.Helpers;
 
 /// <summary>
 /// Writes small WebAssembly files by hand (the binary format's sections, not code that runs) for
-/// the size-report tests.
+/// the tests of the size report and of the route tables.
 /// </summary>
 public static class WasmFiles
 {
@@ -79,6 +79,12 @@ public static class WasmFiles
         file.AddRange(Section(0, producers));
         return file.ToArray();
     }
+
+    /// <summary>A file with custom sections added at its end.</summary>
+    /// <param name="module">The file.</param>
+    /// <param name="sections">Each section's name and content.</param>
+    public static byte[] WithCustomSections(byte[] module, params (string Name, byte[] Content)[] sections)
+        => module.Concat(sections.SelectMany(s => Section(0, Name(s.Name).Concat(s.Content).ToList()))).ToArray();
 
     private static IEnumerable<byte> Section(byte id, List<byte> content)
         => new[] { id }.Concat(Unsigned((ulong)content.Count)).Concat(content);

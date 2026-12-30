@@ -17,7 +17,7 @@ into every platform frontend:
     lists those compiled into a platform application's WebAssembly file;
     Part 2 those that are carried but not compiled in.
 
-ONE crate is MODIFIED: web-sys. The platform's copy is the crates.io release
+web-sys is MODIFIED. The platform's copy is the crates.io release
 named in its entry below, changed in one way only: in the files of its
 binding declarations (src/features/gen_*.rs), lines that read
 `#[cfg(web_sys_unstable_apis)]` were REMOVED where the declaration they hide
@@ -33,7 +33,8 @@ notice of the crate is kept, and the crates.io release has no NOTICE file.
 The list of the removed lines and the reason each kept one stays is in the
 CodeBrix.WebPlatform repository
 (src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/web-sys).
-Every other crate is exactly as crates.io published it.
+
+@HAND-PATCHED-CRATES@
 
 Each third-party component stays under its own license; none is relicensed.
 Where a crate offers a choice of licenses ("MIT OR Apache-2.0"), the entry

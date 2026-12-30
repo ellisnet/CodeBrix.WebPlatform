@@ -1,0 +1,118 @@
+================================================================================
+PATCH NOTES: wasm-splitter (the loader of lazily loaded pieces)
+================================================================================
+
+The platform's wasm-splitter (Rust/vendor/wasm-splitter-<version>) is the
+crates.io archive beside this file, whose checksum is in the .sha256 file, with
+the numbered patch files of this folder applied in order. Nothing else may
+differ: `LibraryChecker patches` makes the crate again from the archive and the
+patches and compares it with the vendored folder byte for byte.
+
+wasm-splitter is a crate of the Dioxus project (https://github.com/DioxusLabs/
+dioxus, packages/wasm-split/wasm-split). It is compiled into a frontend that
+splits its bundle: the `wasm-split` feature of dioxus brings it in. It is NOT the
+program that splits the bundle: that is wasm-split-cli, a part of dx, whose
+patches are in tools/dx-native-tools/vendoring/wasm-split-cli.
+
+HOW A PATCH IS WRITTEN AND TAKEN IN: MAINTAINER-README.txt at the repository
+root, PLATFORM CRATES PATCHED BY HAND.
+
+THE PATCHES
+-----------
+The patches, in the order they apply:
+  0001-preloaded-function-called-as-rust.patch   off the browser, a lazily loaded
+                                                 function is called correctly
+  0002-count-of-modules-being-loaded.patch       how many split modules are on
+                                                 their way
+
+Both are part of every application that splits its bundle, prerendered or not,
+and neither changes what such an application does in the browser: there a loader
+always holds the import of a split module, which is called as before, and the
+count is a number that nobody reads unless the application is attached to a
+prerendered page.
+
+
+0001-preloaded-function-called-as-rust.patch
+  What it changes: LazyLoader keeps its function as what it is: the import of a
+    split module (C calling convention, because the macro that writes it says
+    so) or, for a loader that is resolved already, an ordinary Rust function.
+    The transmute in `LazyLoader::preloaded` that made a C function pointer of a
+    Rust one is gone.
+  Why: calling a Rust function through a C function pointer is undefined
+    behaviour. Off the browser every lazy loader is a resolved one (wasm-split-
+    macro writes `LazyLoader::preloaded` there), and the two conventions pass
+    by-value arguments differently: the first lazily loaded route or component
+    of a natively compiled application got a damaged argument and crashed.
+  Effect: an application with lazily loaded pieces runs when it is compiled for
+    the build machine. In the browser: none; the call of an import is the same.
+  When it can be dropped: when upstream's `LazyLoader::preloaded` no longer
+    converts between calling conventions.
+
+0002-count-of-modules-being-loaded.patch
+  What it changes: a new public function, `loads_under_way()`: how many split
+    modules have been asked for and are not there yet. Counted up where a load
+    begins and down in its callback, so both ways to a load
+    (`LazyLoader::load`, `LazySplitLoader::ensure_loaded`) are counted, also when
+    the code that asked has stopped waiting.
+  Why: an application that is attached to a prerendered page has to wait until
+    its pieces are there, or it is compared with the page while a part of it is
+    missing. Nothing else in Dioxus tells that a piece is on its way.
+  Effect: two changes of a number for each split module.
+  When it can be dropped: when upstream offers such a count, or when dioxus-web
+    is no longer patched for the attach mode (its folder beside this one).
+
+
+WHAT A DIOXUS UPGRADE MUST LOOK AT
+----------------------------------
+  - The states of SplitLoaderFuture::poll: a load must be counted once, where
+    `load` is called, and its callback must count it down.
+  - `__wasm_split.js` (src/ of wasm-split-cli) calls that callback only for a
+    module that WAS loaded; a failed download is never reported, and stays
+    counted. Whoever waits for zero has a limit for that reason. Should upstream
+    report failures one day, the callback counts them down as it is.
+  - That the bundle splitter still finds the split points: build an application
+    that splits its bundle, and look at it in a browser.
+
+
+WHAT THE TOOL ADDS BY RULE (never written into a patch)
+-------------------------------------------------------
+  - THE CHANGE NOTICE, as the first lines of every file that differs from the
+    archive and of every file the patches add, and of no other file: plain
+    comments saying that the file is modified from (or added to) the crates.io
+    release of this version by the CodeBrix.WebPlatform project, that each
+    changed place carries a comment that starts "CodeBrix change:", and that
+    every change is recorded in this folder. Its exact text is in
+    CratePatch.ChangeNotice (libs/CodeBrix.WebPlatform.LibraryChecker/
+    PatchedCrates). It names no person and carries no date and no version of
+    ours, so it does not go stale.
+  - LICENSE-APACHE, the file beside this one, put into the crate folder,
+    because the crates.io archive carries no licence text.
+  - .cargo-checksum.json for the new contents, with the archive's crates.io
+    checksum as its "package" entry (so no Cargo.lock that records the crate
+    moves).
+
+
+THE LICENCE
+-----------
+wasm-splitter is offered as MIT OR Apache-2.0; the licence elected for the platform's
+copy is Apache-2.0, like web-sys's. The conditions of its section 4 for
+redistributing the crate when it is modified are met so:
+  4(a) a copy of the licence: the crates.io archive carries none (no crate of
+       the Dioxus project does), so the tool puts LICENSE-APACHE into the
+       patched crate, wherever the crate travels, and the generated notices
+       reproduce it. The text is the Apache License 2.0 exactly as the Apache
+       Software Foundation publishes it (byte for byte the LICENSE-APACHE file
+       of the web-sys crate). The gate requires it in the crate.
+  4(b) prominent notices in modified files: THE CHANGE NOTICE above, required
+       in every modified and added file and refused anywhere else by the gate.
+       The change is also stated in the platform crates' notices and in the
+       root THIRD-PARTY-NOTICES.txt; the gate requires both.
+  4(c) retaining notices: the gate refuses a patch that takes out a line with
+       a copyright or licence statement.
+  4(d) a NOTICE file: the crates.io archive ships none; the gate fails if an
+       archive does, so that its text is carried before such a release is
+       taken.
+
+================================================================================
+END OF PATCH NOTES
+================================================================================

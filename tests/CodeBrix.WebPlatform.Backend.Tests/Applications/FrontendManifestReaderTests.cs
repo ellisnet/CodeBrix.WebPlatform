@@ -292,4 +292,42 @@ public class FrontendManifestReaderTests
     [Fact]
     public void GetPath_is_the_file_name_in_the_full_web_root_path()
         => FrontendManifestReader.GetPath("relative/wwwroot").Should().Be(Path.Combine(Path.GetFullPath("relative/wwwroot"), "codebrix-frontends.toml"));
+
+    private const string HomeRoute = "\n[[application.route]]\ntext = \"/\"\nname = \"Route::Home\"\n";
+
+    [Fact]
+    public void Parse_reads_no_route_table_from_a_manifest_without_one()
+    {
+        //Act
+        var set = FrontendManifestReader.Parse(Header + DefaultTable + SalesTable);
+
+        //Assert
+        set.GetRouteTable(set.Default).Should().BeNull();
+    }
+
+    [Fact]
+    public void Parse_reads_the_route_table_of_the_application_it_stands_below()
+    {
+        //Act
+        var set = FrontendManifestReader.Parse(Header + DefaultTable + SalesTable + "signed-in-areas = [\"/\"]\n" + HomeRoute);
+
+        //Assert
+        set.GetRouteTable(set.Default).Should().BeNull();
+        var route = set.GetRouteTable(set.Named.Single()).Routes.Single();
+        route.Name.Should().Be("Route::Home");
+        route.IsInSignedInArea.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("route = 3\n", "'route' in the route table of the application 'app' must be an array of tables ([[application.route]]), not the number 3.")]
+    [InlineData("signed-in-areas = [\"/\"]\n", "the route table of the application 'app' has areas but no route.")]
+    [InlineData("signed-in-areas = \"/\"\n" + HomeRoute, "'signed-in-areas' in the route table of the application 'app' must be an array of strings, not the string \"/\".")]
+    [InlineData("pre-render-off-areas = [3]\n" + HomeRoute, "'pre-render-off-areas' in the route table of the application 'app' must be an array of strings, not an array.")]
+    [InlineData("signed-in-areas = [\"/shop\"]\n" + HomeRoute, "the route table of the application 'app' is not one the frontend build writes. #[sitemap(signed_in(\"/shop\"))] matches no route")]
+    [InlineData(HomeRoute + "colour = \"red\"\n", "it has a key the frontend build does not write in route 1 of the route table of the application 'app': 'colour'.")]
+    [InlineData(HomeRoute + "sitemap = \"hide\"\n", "'sitemap' in route 1 of the route table of the application 'app' is \"hide\", which is no marking of this release.")]
+    [InlineData(HomeRoute + "redirect = \"yes\"\n", "'redirect' in route 1 of the route table of the application 'app' must be true or false, not the string \"yes\".")]
+    [InlineData("\n[[application.route]]\nname = \"Route::Home\"\n", "route 1 of the route table of the application 'app' has no 'text' key.")]
+    public void Parse_refuses_a_route_table_the_frontend_build_does_not_write(string lines, string problem)
+        => Refusal(Header + DefaultTable + lines).Problem.Should().StartWith(problem);
 }

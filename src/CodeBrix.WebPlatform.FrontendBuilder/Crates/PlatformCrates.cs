@@ -13,8 +13,8 @@ namespace CodeBrix.WebPlatform.FrontendBuilder.Crates;
 /// <summary>
 /// The platform's crates: every crate a platform frontend may use without adding crates of its
 /// own, as crates.io published them - except web-sys, whose additive declarations are released
-/// (see <see cref="ReleasedWebSysFeatures"/>) and whose modified files each carry a notice of the
-/// change - and the third-party notices for them. The package
+/// (see <see cref="ReleasedWebSysFeatures"/>), and the crates the notices name as modified; every
+/// modified file carries a notice of the change - and the third-party notices for them. The package
 /// carries them as ONE archive, which it copies beside the build program as
 /// <c>&lt;build program folder&gt;/frontend-crates/platform-crates.zip</c>, with
 /// <c>THIRD-PARTY-NOTICES-PlatformCrates.txt</c> beside it.
@@ -61,6 +61,8 @@ public static class PlatformCrates
     private const string LockResourceName = "CodeBrix.WebPlatform.FrontendBuilder.PlatformCrates/Cargo.lock";
 
     private const string ReleasedWebSysFeaturesResourceName = "CodeBrix.WebPlatform.FrontendBuilder.PlatformCrates/web-sys-released-features.txt";
+
+    private const string PatchedCratesResourceName = "CodeBrix.WebPlatform.FrontendBuilder.PlatformCrates/patched-crates.txt";
 
     /// <summary>
     /// The cargo features of the platform's web-sys whose binding files carry RELEASED
@@ -288,12 +290,21 @@ public static class PlatformCrates
 
     /// <summary>
     /// The platform's crates whose content differs from crates.io's under the same version (web-sys,
-    /// patched by rule). A frontend may have compiled crates.io's copy of such a crate before its
+    /// patched by rule, and the crates the repository keeps numbered patches for; the list is
+    /// generated with them). A frontend may have compiled crates.io's copy of such a crate before its
     /// vendor folder held the platform's - from crates.io in the earlier
     /// <see cref="CrateMode.ApplicationAddsCrates"/>, or after the vendor folder was deleted - and
     /// cargo, which knows the two by the same name, version and source, would keep that one.
     /// </summary>
-    internal static readonly IReadOnlyList<string> PatchedCrateNames = new[] { "web-sys" };
+    internal static readonly IReadOnlyList<string> PatchedCrateNames = ReadPatchedCrateNames();
+
+    private static IReadOnlyList<string> ReadPatchedCrateNames()
+    {
+        using var stream = typeof(PlatformCrates).GetTypeInfo().Assembly.GetManifestResourceStream(PatchedCratesResourceName)
+            ?? throw new InvalidOperationException($"The resource '{PatchedCratesResourceName}' is missing from the assembly.");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd().Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();
+    }
 
     /// <summary>
     /// The crates of the new folder whose content changed under the same version: a

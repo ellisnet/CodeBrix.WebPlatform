@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using CodeBrix.WebPlatform.LibraryChecker.Patching;
 using CodeBrix.WebPlatform.LibraryChecker.Tests.Helpers;
 using SilverAssertions;
@@ -181,4 +182,42 @@ public class UnifiedDiffTests
     [Fact]
     public void ListFiles_names_the_files_without_touching_anything()
         => UnifiedDiff.ListFiles(Modify).Should().ContainSingle().Which.Should().Be("src/lib.rs");
+
+    [Fact]
+    public void ListPlaces_joins_changes_at_most_six_lines_apart_and_parts_the_others()
+    {
+        //Arrange: changes at lines 2 and 9 (six unchanged lines between), and at line 17 (seven).
+        var lines = Enumerable.Range(1, 20).Select(i => " l" + i).ToList();
+        lines[1] = "-l2\n+L2";
+        lines[8] = "-l9\n+L9";
+        lines[16] = "-l17";
+        var patch = "--- a/x.rs\n+++ b/x.rs\n@@ -1,20 +1,19 @@\n" + string.Join("\n", lines) + "\n";
+
+        //Act
+        var places = UnifiedDiff.ListPlaces(patch);
+
+        //Assert
+        places.Select(p => p.Line).Should().Equal(2, 17);
+        places[0].AddedLines.Should().Equal("L2", "L9");
+        places[0].RemovedLines.Should().Equal("l2", "l9");
+        places[0].NearbyLines.Should().Equal("l1", "l3", "l4", "l5", "l6", "l7", "l8", "l10", "l11", "l12");
+        places[1].AddedLines.Should().BeEmpty();
+        places[1].NearbyLines.Should().Equal("l14", "l15", "l16", "l18", "l19", "l20");
+    }
+
+    [Fact]
+    public void ListPlaces_gives_a_new_file_as_one_place_and_a_deleted_binary_none()
+    {
+        //Arrange
+        var patch = "--- a/new.rs\n+++ b/new.rs\n@@ -0,0 +1,2 @@\n+one\n+two\n"
+            + "delete-file sha256:" + new string('0', 64) + " a/picture.png\n";
+
+        //Act
+        var place = UnifiedDiff.ListPlaces(patch).Single();
+
+        //Assert
+        place.Path.Should().Be("new.rs");
+        place.Line.Should().Be(1);
+        place.AddedLines.Should().Equal("one", "two");
+    }
 }

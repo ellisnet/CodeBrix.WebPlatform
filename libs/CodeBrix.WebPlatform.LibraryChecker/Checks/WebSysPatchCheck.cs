@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using CodeBrix.RustTools.Projects;
+using CodeBrix.WebPlatform.LibraryChecker.PatchedCrates;
 using CodeBrix.WebPlatform.LibraryChecker.WebSys;
 
 namespace CodeBrix.WebPlatform.LibraryChecker.Checks;
@@ -120,24 +121,7 @@ public static class WebSysPatchCheck
             return (null, $"{layout.WebSysRecordsRelative} does not exist; it must hold the crates.io archive of the platform's web-sys");
         }
 
-        var archives = Directory.EnumerateFiles(layout.WebSysRecords, WebSysPatch.CrateName + "-*.crate").ToList();
-        if (archives.Count != 1)
-        {
-            return (null, $"{layout.WebSysRecordsRelative} must hold exactly one {WebSysPatch.CrateName}-<version>.crate; it holds {archives.Count}");
-        }
-
-        var archive = archives[0];
-        var checksumFile = archive + ".sha256";
-        if (!File.Exists(checksumFile))
-        {
-            return (null, $"{Path.GetFileName(checksumFile)} is missing; it must record the archive's crates.io checksum");
-        }
-
-        var recorded = File.ReadAllText(checksumFile).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
-        var actual = WebSysPatch.Sha256(File.ReadAllBytes(archive));
-        return string.Equals(recorded, actual, StringComparison.OrdinalIgnoreCase)
-            ? (archive, null)
-            : (null, $"{Path.GetFileName(archive)} has checksum {actual} but {Path.GetFileName(checksumFile)} records {recorded}");
+        return PatchedCrate.FindArchive(layout.WebSysRecords, layout.WebSysRecordsRelative, WebSysPatch.CrateName);
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,11 +15,18 @@ using CodeBrix.WebPlatform.BackendMapper.Model;
 using CodeBrix.WebPlatform.BackendMapper.Rust;
 using CodeBrix.WebPlatform.Core.Applications;
 using CodeBrix.WebPlatform.Core.Crates;
+using CodeBrix.WebPlatform.Core.PreRendering;
+using CodeBrix.WebPlatform.Core.Routes;
 using CodeBrix.WebPlatform.FrontendBuilder.Applications;
 using CodeBrix.WebPlatform.FrontendBuilder.Crates;
 using CodeBrix.WebPlatform.FrontendBuilder.Internal;
+using CodeBrix.WebPlatform.FrontendBuilder.Pages;
+using CodeBrix.WebPlatform.FrontendBuilder.PreRendering;
 using CodeBrix.WebPlatform.FrontendBuilder.Prerequisites;
+using CodeBrix.WebPlatform.FrontendBuilder.Routes;
+using CodeBrix.WebPlatform.FrontendBuilder.Settings;
 using CodeBrix.WebPlatform.FrontendBuilder.SharedCrate;
+using CodeBrix.WebPlatform.FrontendBuilder.SiteFiles;
 using CodeBrix.WebPlatform.FrontendBuilder.Sizes;
 using CodeBrix.WebPlatform.FrontendBuilder.Stylesheet;
 using CodeBrix.WebPlatform.FrontendBuilder.Tools;
@@ -62,6 +70,9 @@ public sealed class PlatformFrontend
     private readonly ProcessRunner _runner;
     private readonly string _toolsBaseDirectory;
     private readonly IReadOnlyList<ApplicationPlan> _plans;
+    private readonly SiteSettings _settings;
+    private readonly SiteFeatures _releaseFeatures;
+    private bool _saidSettingsNotes;
 
     /// <summary>
     /// Creates the builder for a platform application's frontend.
@@ -79,9 +90,17 @@ public sealed class PlatformFrontend
     }
 
     internal PlatformFrontend(PlatformFrontendOptions options, string toolsBaseDirectory)
+        : this(options, toolsBaseDirectory, ProjectFileSettings.Read(Assembly.GetEntryAssembly()))
+    {
+    }
+
+    internal PlatformFrontend(PlatformFrontendOptions options, string toolsBaseDirectory, ProjectFileSettings projectFile)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _plans = ApplicationPlan.Create(options);
+        _settings = SiteSettings.Create(options, projectFile);
+        _releaseFeatures = new SiteFeatures(_settings);
+        _plans = ApplicationPlan.Create(options, _settings);
+        RouteTableFeatures = plan => _releaseFeatures.NeedingRouteTable(plan).Count > 0;
         Applications = new FrontendApplicationSet(_plans.Select(p => p.Application));
         Options = options;
         _toolsBaseDirectory = toolsBaseDirectory;
@@ -90,6 +109,20 @@ public sealed class PlatformFrontend
 
     /// <summary>The crate bundles to use instead of the registered ones; tests set it.</summary>
     internal IReadOnlyList<CrateBundle> CrateBundlesOverride { get; set; }
+
+    /// <summary>
+    /// Whether a feature of a release build that needs an application's route table is on for it:
+    /// what the settings say (<see cref="SiteFeatures.NeedingRouteTable"/>); tests set another
+    /// answer. Asked by <see cref="NeedsRouteTable"/> only.
+    /// </summary>
+    internal Func<ApplicationPlan, bool> RouteTableFeatures { get; set; }
+
+    /// <summary>
+    /// The pages of the site as the last build made the list: THE ONE PLACE the sitemap and
+    /// prerendering take their pages from. <see cref="SitePageList.None"/> before a build and
+    /// after one that does neither, every debug build among them.
+    /// </summary>
+    internal SitePageList SitePages { get; private set; } = SitePageList.None;
 
     /// <summary>The options this builder was created with.</summary>
     public PlatformFrontendOptions Options { get; }
@@ -163,6 +196,25 @@ public sealed class PlatformFrontend
     /// <returns>The arguments, starting with <c>build</c>.</returns>
     /// <exception cref="ArgumentException">The name breaks a rule.</exception>
     public static IReadOnlyList<string> GetDxBuildArguments(FrontendConfiguration configuration, string applicationName, bool wasmSplit, bool keepFunctionNames)
+        => GetDxBuildArguments(configuration, applicationName, wasmSplit, keepFunctionNames, false);
+
+    /// <summary>
+    /// The arguments <see cref="BuildAsync(FrontendConfiguration, string, CancellationToken)"/> runs <c>dx</c> with for one application, as
+    /// <see cref="GetDxBuildArguments(FrontendConfiguration, string, bool, bool)"/>, for an
+    /// application whose pages are prerendered or not (<see cref="PlatformFrontendOptions.PreRender"/>):
+    /// a release build of one that is ends with <c>--features codebrix-webplatform/prerender</c>,
+    /// the part of the platform's shared crate that attaches the application to its pages. The
+    /// features the application's own Cargo.toml has on by default stay on. In a debug build it changes nothing.
+    /// </summary>
+    /// <param name="configuration">The kind of build.</param>
+    /// <param name="applicationName">The application's name; <c>null</c>, empty or "app" for the
+    /// root application.</param>
+    /// <param name="wasmSplit">Whether the bundle is split.</param>
+    /// <param name="keepFunctionNames">Whether the shipped WebAssembly keeps its function names.</param>
+    /// <param name="preRender">Whether the application's pages are prerendered.</param>
+    /// <returns>The arguments, starting with <c>build</c>.</returns>
+    /// <exception cref="ArgumentException">The name breaks a rule.</exception>
+    public static IReadOnlyList<string> GetDxBuildArguments(FrontendConfiguration configuration, string applicationName, bool wasmSplit, bool keepFunctionNames, bool preRender)
     {
         var application = string.Equals(applicationName, FrontendApplication.DefaultName, StringComparison.Ordinal)
             ? FrontendApplication.Default
@@ -184,6 +236,12 @@ public sealed class PlatformFrontend
         if (keepFunctionNames)
         {
             arguments.Add("--keep-names");
+        }
+
+        if (preRender && configuration == FrontendConfiguration.Release)
+        {
+            arguments.Add("--features");
+            arguments.Add(NativeFrontend.Feature);
         }
 
         return arguments;
@@ -367,7 +425,7 @@ public sealed class PlatformFrontend
             RequireFixedStylesheetPaths(plan, "Nothing was written.");
         }
 
-        var assembly = await PrepareBackendAsync(cancellationToken).ConfigureAwait(false);
+        var assembly = await PrepareBackendAsync("Building the backend to read its REST endpoints and hubs ...", cancellationToken).ConfigureAwait(false);
 
         BackendMap map;
         IReadOnlyList<GeneratedFile> files;
@@ -785,6 +843,16 @@ public sealed class PlatformFrontend
     /// build, never removed, never compressed); an additional file a build program wrote there
     /// (<see cref="WriteBuiltFile(string, string, byte[], FrontendConfiguration, CancellationToken)"/>)
     /// is removed too, so write it again after the build. The backend's <c>wwwroot</c> is never touched.
+    /// A release build with <see cref="PlatformFrontendOptions.RobotsTxt"/> or
+    /// <see cref="PlatformFrontendOptions.Sitemap"/> on also writes <c>robots.txt</c>, or
+    /// <c>sitemap.xml</c> and the files it names, at the folder's top
+    /// (<see cref="FrontendBuildResult.SiteFiles"/>); a build that does not write one, such
+    /// as every debug build, removes the one of an earlier build. A release build with
+    /// <see cref="PlatformFrontendOptions.PreRender"/> on for an application also writes its
+    /// prerendered pages (<see cref="FrontendBuildResult.PreRendering"/>): it compiles the
+    /// frontend for this machine too, starts the backend for the pages' data and stops it again,
+    /// and draws every page, all of it before the folder is touched; any other build removes the
+    /// prerendered pages of an earlier one.
     /// Then, as <see cref="PlatformFrontendOptions.CompressOutput"/> asks (by default Brotli and
     /// gzip for a release build and nothing for a debug build), a <c>.br</c> and/or <c>.gz</c>
     /// copy is written beside each file of the built applications whose extension is in
@@ -801,7 +869,7 @@ public sealed class PlatformFrontend
     /// <returns>Where the first application's site is, and how it was built;
     /// <see cref="FrontendBuildResult.Applications"/> has one result per application.</returns>
     /// <exception cref="FrontendBuildException">Something the build needs is missing on this machine
-    /// - checked FIRST, before anything starts, with <see cref="CheckPrerequisitesAsync"/>: Rust
+    /// - checked before anything starts, with <see cref="CheckPrerequisitesAsync"/>: Rust
     /// at the minimum version with its WebAssembly target, the packaged Tailwind, dx and
     /// wasm-bindgen, the libgit2 library, and wasm-opt when the build shrinks (the message lists
     /// each with how to fix it); a frontend's Cargo.lock names a version of a crate the vendor
@@ -810,7 +878,22 @@ public sealed class PlatformFrontend
     /// project folder does not exist; dx failed; wasm-opt failed;
     /// <see cref="PlatformFrontendOptions.CompressOutput"/> is not a <see cref="FrontendCompression"/>
     /// value or <see cref="PlatformFrontendOptions.CompressibleExtensions"/> holds something that
-    /// is not an extension (both checked before anything else); or a compressed copy could not
+    /// is not an extension (both checked before anything else); in a release build,
+    /// <see cref="PlatformFrontendOptions.BaseUrl"/> breaks its rule or is missing while
+    /// <see cref="PlatformFrontendOptions.Sitemap"/> is on, a setting in the build program's
+    /// project file is not one of its values, or, with a sitemap or prerendering on, the backend
+    /// is missing or does not build, or its class that lists the site's pages
+    /// (<see cref="Core.Pages.ISitePages"/>) fails (all before dx is started), or an
+    /// application's route enum does not derive <c>Sitemap</c> while
+    /// <see cref="PlatformFrontendOptions.RobotsTxt"/>, <see cref="PlatformFrontendOptions.Sitemap"/>
+    /// or <see cref="PlatformFrontendOptions.PreRender"/> needs it, a frontend whose pages are
+    /// prerendered does not compile for this machine or does not start with
+    /// <c>codebrix_webplatform::launch</c>, the backend does not start for the pages' data, does not
+    /// answer in time or ends too early, the root application's site has
+    /// a <c>robots.txt</c> or a <c>sitemap*.xml</c> of its own while the build is to write one, a
+    /// route marked <c>disallow</c> starts with a dynamic segment while <c>robots.txt</c> is
+    /// written, or the sitemap breaks a limit of its protocol (an address of 2,048 characters or
+    /// more, more than 50,000 files); or a file or a compressed copy could not
     /// be written.</exception>
     public Task<FrontendBuildResult> BuildAsync(FrontendConfiguration configuration = FrontendConfiguration.Release, string backendProjectDirectory = null, CancellationToken cancellationToken = default)
         => BuildPlansAsync(_plans, single: false, configuration, backendProjectDirectory, cancellationToken);
@@ -822,7 +905,10 @@ public sealed class PlatformFrontend
     /// top that are not the sub-folder of a registered named application, the manifest or the
     /// <c>.gitignore</c>. The other applications' output is left as it is - or missing, which is
     /// not an error here (the backend reports what it finds). The manifest is written for every
-    /// registered application, as always. Only this application's files are compressed. An
+    /// registered application, as always, and so are <c>robots.txt</c> and the sitemap
+    /// (<see cref="FrontendBuildResult.SiteFiles"/>), from the route tables that the manifest holds
+    /// of the others. The prerendered pages of the others stay, unless
+    /// <see cref="PlatformFrontendOptions.PreRender"/> is off for them or this is a debug build. Of the applications' files only this one's are compressed. An
     /// additional file of the build program's (<see cref="WriteBuiltFile(string, string, byte[], FrontendConfiguration, CancellationToken)"/>)
     /// is left alone by a named application's build and removed by the root application's.
     /// </summary>
@@ -850,8 +936,11 @@ public sealed class PlatformFrontend
     private async Task<FrontendBuildResult> BuildPlansAsync(IReadOnlyList<ApplicationPlan> plans, bool single, FrontendConfiguration configuration, string backendProjectDirectory, CancellationToken cancellationToken)
     {
         RequireCompressOutput();
+        RequireSitePagesTimeLimit();
+        RequirePreRenderOptions();
         var compression = EffectiveCompression(Options.CompressOutput, configuration);
         var extensions = OutputCompressor.RequireExtensions(Options.CompressibleExtensions);
+        CheckSiteSettings(configuration);
         var builtDirectory = ResolveBuiltDirectory(backendProjectDirectory);
         foreach (var plan in plans)
         {
@@ -859,12 +948,29 @@ public sealed class PlatformFrontend
             RequireFixedStylesheetPaths(plan, "dx was not started.");
         }
 
+        var features = SiteFeaturesFor(configuration);
+        //The documents are for the backend: without its folder there is no place for them.
+        var preRendered = plans.Where(p => features.HasPreRender(p) && builtDirectory != null).ToList();
+        foreach (var plan in preRendered)
+        {
+            NativeFrontend.RequireSharedCrate(plan);
+        }
+
         await RefreshAddedCratesAsync(plans, cancellationToken).ConfigureAwait(false);
         RequireLockFilesInStep(plans);
         var needsWasmOpt = plans.Any(p => ShrinkPlan.Decide(configuration, Options.Shrink, p.WasmSplit).NeedsWasmOpt);
         await RequirePrerequisitesAsync("The build", needsWasmOpt, cancellationToken).ConfigureAwait(false);
         var tools = FindHostTools();
+        if (builtDirectory == null && plans.Any(features.HasPreRender))
+        {
+            _runner.Say($"No page is prerendered, although {nameof(PlatformFrontendOptions.PreRender)} is on: the pages go into the backend project's folder, and this build was given none.");
+        }
+
+        SitePages = SitePageList.None;
+        //Before dx, which takes minutes: a class of the backend that fails is known at once.
+        using var backendPages = await AskForSitePagesAsync(features, backendProjectDirectory, cancellationToken).ConfigureAwait(false);
         var built = new List<(ApplicationPlan Plan, string Output, bool Shrunk, WasmOptSource Source, IReadOnlyList<string> Warnings, int SharedChunks)>();
+        var routeTables = new Dictionary<string, FrontendRouteTable>(StringComparer.Ordinal);
         foreach (var plan in plans)
         {
             // BEFORE dx as well as after it: dx runs Tailwind first, and Tailwind scans every
@@ -873,24 +979,51 @@ public sealed class PlatformFrontend
             // from cargo's and dx's output, and the stylesheet would depend on what an earlier
             // build left there.
             EnsureFrontendIgnoreFiles(plan);
-            var (output, shrunk, source, warnings, sharedChunks) = await BuildOneAsync(plan, configuration, tools, cancellationToken).ConfigureAwait(false);
+            var (output, shrunk, source, warnings, sharedChunks) = await BuildOneAsync(plan, configuration, preRendered.Contains(plan), tools, cancellationToken).ConfigureAwait(false);
             EnsureFrontendIgnoreFiles(plan);
             built.Add((plan, output, shrunk, source, warnings, sharedChunks));
+            if (NeedsRouteTable(plan, configuration))
+            {
+                var routeTable = CompiledRouteTable.Read(CompiledRouteTable.GetPath(plan.TargetDirectory, PackageName(plan)), plan.Subject);
+                routeTables.Add(plan.Application.Name, RequireRouteTable(plan, routeTable));
+            }
         }
 
+        if (single && builtDirectory != null)
+        {
+            KeepRecordedRouteTables(routeTables, built[0].Plan, configuration, builtDirectory);
+        }
+
+        if (backendPages != null)
+        {
+            SitePages = new SitePageListBuilder(new FrontendApplicationSet(Applications, routeTables), _plans, features, _runner.Say)
+                .Build(backendPages.Answer.Classes, backendPages.Answer.PassedOver, backendPages.Answer.ReadPages());
+        }
+
+        //Before the built frontend folder is touched: what stops the build leaves the site as it was.
+        var siteFiles = SiteFilesStep.Prepare(new FrontendApplicationSet(Applications, routeTables), _plans, features, SitePages, builtDirectory, built.FirstOrDefault(b => b.Plan.Application.IsDefault).Output, SitemapLimits.Protocol, _runner.Say);
+        using var preRenderStep = await PreRenderStep.PrepareAsync(
+            built.Where(b => preRendered.Contains(b.Plan)).Select(b => new PreRenderApplication(b.Plan, PackageName(b.Plan), b.Output, SitePages.PagesToPreRender(b.Plan).ToList(), b.Warnings)).ToList(),
+            CreatePreRenderTools(tools, backendPages),
+            cancellationToken).ConfigureAwait(false);
+        IReadOnlyDictionary<ApplicationPlan, FrontendPreRenderingResult> preRendering = null;
+        FrontendSiteFiles writtenSiteFiles = null;
         string manifest = null;
         IReadOnlyList<int> copied = null;
         var compressed = new FrontendCompressionResult[built.Count];
         if (builtDirectory != null)
         {
             copied = single
-                ? new[] { BuiltFrontendWriter.WriteOne(builtDirectory, Applications, built[0].Plan.Application, built[0].Output) }
-                : BuiltFrontendWriter.Write(builtDirectory, built.Select(b => (b.Plan.Application, b.Output)).ToList());
+                ? new[] { BuiltFrontendWriter.WriteOne(builtDirectory, new FrontendApplicationSet(Applications, routeTables), built[0].Plan.Application, built[0].Output, siteFiles.KeptFiles) }
+                : BuiltFrontendWriter.Write(builtDirectory, built.Select(b => (b.Plan.Application, b.Output)).ToList(), routeTables);
             manifest = FrontendManifestWriter.GetPath(builtDirectory);
             for (var i = 0; i < built.Count; i++)
             {
                 compressed[i] = CompressBuiltFiles(built[i].Plan, built[i].Output, ApplicationDirectory(builtDirectory, built[i].Plan), compression, extensions, cancellationToken);
             }
+
+            preRendering = preRenderStep.Write(builtDirectory, _plans.Where(p => !features.HasPreRender(p)), compression, extensions, cancellationToken);
+            writtenSiteFiles = siteFiles.Write(compression, extensions, cancellationToken);
         }
 
         var results = new List<FrontendBuildResult>();
@@ -905,7 +1038,9 @@ public sealed class PlatformFrontend
                 BuiltApplicationDirectory = builtDirectory == null ? null : ApplicationDirectory(builtDirectory, plan),
                 ManifestFile = manifest,
                 Compression = compressed[i],
-                CompilerWarnings = warnings,
+                SiteFiles = writtenSiteFiles,
+                PreRendering = preRendering?.GetValueOrDefault(plan),
+                CompilerWarnings = warnings.Concat(preRenderStep.WarningsOf(plan)).ToArray(),
                 Sizes = ReportSizes(plan, output, compressed[i]),
             });
         }
@@ -916,6 +1051,147 @@ public sealed class PlatformFrontend
         }
 
         return results[0];
+    }
+
+    /// <summary>
+    /// What a build of a configuration does for <c>robots.txt</c>, the sitemap and prerendered
+    /// pages; everything is off in a debug build. Every step that acts on those settings asks this.
+    /// </summary>
+    /// <param name="configuration">The kind of build.</param>
+    internal SiteFeatures SiteFeaturesFor(FrontendConfiguration configuration)
+        => configuration == FrontendConfiguration.Release ? _releaseFeatures : SiteFeatures.None;
+
+    /// <summary>
+    /// Asks the backend for the pages of the site, when this build lists or prerenders pages of
+    /// any application - also when it builds only another one, because the sitemap is the whole
+    /// site's. The backend is built first (from its project, in Release), so that the answer never
+    /// comes from an earlier state of it; one named by its assembly alone is taken as it is, and
+    /// the build says how old it is.
+    /// </summary>
+    /// <param name="features">What the build does.</param>
+    /// <param name="backendProjectDirectory">The folder the caller builds into, or <c>null</c>.</param>
+    /// <param name="cancellationToken">Stops the backend build and the program that asks.</param>
+    /// <returns>The answer, to be disposed; <c>null</c> when the build needs none.</returns>
+    /// <exception cref="FrontendBuildException">The backend is missing or does not build, or its
+    /// class fails.</exception>
+    internal async Task<BackendPages> AskForSitePagesAsync(SiteFeatures features, string backendProjectDirectory, CancellationToken cancellationToken)
+    {
+        if (!features.AnySitemap && !features.AnyPreRender)
+        {
+            return null;
+        }
+
+        var hasProject = !string.IsNullOrWhiteSpace(Options.BackendProjectPath);
+        var assembly = await PrepareBackendAsync("Building the backend to ask it for the pages of the site ...", cancellationToken).ConfigureAwait(false);
+        if (!hasProject && File.Exists(assembly))
+        {
+            _runner.Say($"Asking the backend for the pages of the site, as it was built at {File.GetLastWriteTime(assembly):yyyy-MM-dd HH:mm:ss} ('{assembly}'; with {nameof(PlatformFrontendOptions.BackendProjectPath)} set it is built first) ...");
+        }
+
+        var directory = hasProject ? Path.GetDirectoryName(Path.GetFullPath(Options.BackendProjectPath))
+            : backendProjectDirectory != null ? Path.GetFullPath(backendProjectDirectory)
+            : Path.GetDirectoryName(assembly);
+        return await BackendPages.AskAsync(_runner, _toolsBaseDirectory, assembly, directory, Options.SitePagesTimeLimit, new Dictionary<string, string>(Options.BackendEnvironmentVariables), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>What the prerendering step works with in a build: the real programs, and the backend the pages were asked of.</summary>
+    private PreRenderTools CreatePreRenderTools(HostTools tools, BackendPages backendPages) => new()
+    {
+        Run = (program, arguments, directory, environment, token) => _runner.RunAsync(program, arguments, directory, environment, echo: false, token),
+        StartBackend = async token => await PreRenderBackend.StartAsync(backendPages.BackendAssembly, backendPages.WorkingDirectory, Options.BackendEnvironmentVariables, Options.BackendStartTimeLimit, token).ConfigureAwait(false),
+        DxPath = tools.DxPath,
+        DxEnvironment = plan => CreateDxEnvironment(tools, plan),
+        PagesAtOnce = Options.PreRenderPagesAtOnce ?? Math.Min(Environment.ProcessorCount, PlatformFrontendOptions.MostPreRenderPagesAtOnce),
+        PageTimeLimit = Options.PreRenderPageTimeLimit,
+        Say = _runner.Say,
+    };
+
+    /// <summary>
+    /// Before anything is started: a release build says once what the settings of the options and
+    /// the project file have to say about each other, and stops when one of them is wrong. A
+    /// debug build acts on none of them, so it does not stop - a wrong address of the public site
+    /// must not keep a developer from working - but says what would stop the release build.
+    /// </summary>
+    /// <exception cref="FrontendBuildException">A release build, and a setting is wrong or a
+    /// needed one is missing.</exception>
+    private void CheckSiteSettings(FrontendConfiguration configuration)
+    {
+        if (configuration != FrontendConfiguration.Release)
+        {
+            foreach (var problem in _settings.Problems)
+            {
+                _runner.Say("Warning: a release build would stop here: " + problem);
+            }
+
+            return;
+        }
+
+        if (!_saidSettingsNotes)
+        {
+            _saidSettingsNotes = true;
+            foreach (var note in _settings.Notes)
+            {
+                _runner.Say(note);
+            }
+        }
+
+        if (_settings.Problems.Count > 0)
+        {
+            throw new FrontendBuildException(string.Join(Environment.NewLine, _settings.Problems.Append("dx was not started.")));
+        }
+    }
+
+    /// <summary>The route table of an application that needs one, as read from what was just built.</summary>
+    /// <param name="plan">The application.</param>
+    /// <param name="table">Its table, or <c>null</c> when the frontend holds none.</param>
+    /// <returns><paramref name="table"/>.</returns>
+    /// <exception cref="FrontendBuildException">There is none.</exception>
+    internal FrontendRouteTable RequireRouteTable(ApplicationPlan plan, FrontendRouteTable table)
+    {
+        if (table != null)
+        {
+            return table;
+        }
+
+        var settings = _releaseFeatures.NeedingRouteTable(plan);
+        throw new FrontendBuildException(
+            $"The routes of {plan.Subject} in '{plan.FrontendDirectory}' are not known to the build, and {string.Join(", ", settings)} {(settings.Count == 1 ? "needs" : "need")} them. "
+            + "Add the platform's Sitemap derive to the route enum its Router component is given: `use codebrix_webplatform::Sitemap;`, and `Sitemap` beside `Routable` in the enum's `#[derive(..)]`.");
+    }
+
+    /// <summary>
+    /// THE ONE PLACE that decides whether a build reads an application's route table and records
+    /// it in the frontend manifest: a release build in which a feature that needs the table is on
+    /// for that application. A debug build never does, and records none that an earlier build
+    /// left. With no such feature on, the manifest is the same as without route tables.
+    /// </summary>
+    internal bool NeedsRouteTable(ApplicationPlan plan, FrontendConfiguration configuration)
+        => configuration == FrontendConfiguration.Release && RouteTableFeatures(plan);
+
+    /// <summary>
+    /// For a build of one application: adds the route tables the manifest holds of the OTHER
+    /// applications that need one, so that they stay recorded, and says which has none yet.
+    /// </summary>
+    internal void KeepRecordedRouteTables(IDictionary<string, FrontendRouteTable> routeTables, ApplicationPlan built, FrontendConfiguration configuration, string builtDirectory)
+    {
+        var others = _plans.Where(p => !p.Application.Equals(built.Application) && NeedsRouteTable(p, configuration)).ToList();
+        if (others.Count == 0)
+        {
+            return;
+        }
+
+        var recorded = RecordedRouteTables.Read(FrontendManifestWriter.GetPath(builtDirectory));
+        foreach (var other in others)
+        {
+            if (recorded.TryGetValue(other.Application.Name, out var table))
+            {
+                routeTables[other.Application.Name] = table;
+            }
+            else
+            {
+                _runner.Say($"No route table is recorded for {other.Subject}, so its pages are not known to this build. Build every application once in Release (BuildAsync without a name); its route enum must derive Sitemap.");
+            }
+        }
     }
 
     /// <summary>The built frontend folder of a backend project folder, or <c>null</c> for none.</summary>
@@ -1037,8 +1313,11 @@ public sealed class PlatformFrontend
     /// <exception cref="FrontendBuildException">The backend project folder is blank or missing;
     /// the path is blank, rooted, has a <c>.</c> or <c>..</c> segment, is the manifest
     /// (<see cref="FrontendManifest.FileName"/> at the top), a <c>.gitignore</c>, a <c>.br</c> /
-    /// <c>.gz</c> name, a folder, inside a registered named application's folder, or a file of
-    /// the root application's built site (in dx's output folder of either configuration);
+    /// <c>.gz</c> name, a folder, inside a registered named application's folder or the folder of
+    /// the prerendered pages (<see cref="PreRenderedPages.FolderName"/>), a file of
+    /// the root application's built site (in dx's output folder of either configuration), or, in
+    /// a release build, <c>robots.txt</c> while <see cref="PlatformFrontendOptions.RobotsTxt"/> is
+    /// on or a <c>sitemap*.xml</c> while <see cref="PlatformFrontendOptions.Sitemap"/> is;
     /// <see cref="PlatformFrontendOptions.CompressOutput"/> or
     /// <see cref="PlatformFrontendOptions.CompressibleExtensions"/> is wrong as for a build; or
     /// the file or a copy could not be written.</exception>
@@ -1051,6 +1330,12 @@ public sealed class PlatformFrontend
         var builtDirectory = ResolveBuiltDirectory(backendProjectDirectory)
             ?? throw new FrontendBuildException("WriteBuiltFile needs the backend project folder (its content root); it was null.");
         var relative = RequireAdditionalFilePath(relativePath);
+        var setting = relative.Contains('/') ? null : SiteFileNames.SettingFor(relative, SiteFeaturesFor(configuration));
+        if (setting != null)
+        {
+            throw new FrontendBuildException($"'{relative}' is a file the build writes itself, because {setting} is on. Give the additional file another name, or switch {setting} off to write your own.");
+        }
+
         var path = Path.Combine(builtDirectory, relative.Replace('/', Path.DirectorySeparatorChar));
         if (Directory.Exists(path))
         {
@@ -1088,7 +1373,7 @@ public sealed class PlatformFrontend
             throw new FrontendBuildException($"'{path}' could not be written: {e.Message}", e);
         }
 
-        var result = OutputCompressor.Compress(builtDirectory, new[] { relative }, compression, extensions, cancellationToken);
+        var result = OutputCompressor.Compress(builtDirectory, new[] { relative }, compression, extensions, cancellationToken, removeStaleCopies: false);
         var removed = before.Count(c => !File.Exists(c));
         return new FrontendCompressionResult(result.Compression, result.Files, result.RemovedCopyCount + removed, result.Elapsed);
     }
@@ -1148,6 +1433,11 @@ public sealed class PlatformFrontend
             throw new FrontendBuildException($"'{relative}' is a .gitignore; the build keeps {BuiltFrontend.FolderName}'s own and writes no other. Give the additional file another name.");
         }
 
+        if (PreRenderedPages.IsInFolder(relative))
+        {
+            throw new FrontendBuildException($"'{relative}' has the name '{PreRenderedPages.FolderName}', the folder the build keeps an application's prerendered pages in; the backend never serves anything under that name. Give the additional file another place.");
+        }
+
         if (OutputCompressor.IsCopyName(name))
         {
             throw new FrontendBuildException($"'{relative}' is the name of a compressed copy (.br / .gz); the copies are written beside the file. Write the file itself.");
@@ -1167,6 +1457,45 @@ public sealed class PlatformFrontend
         return relative;
     }
 
+    /// <summary>Refuses a <see cref="PlatformFrontendOptions.SitePagesTimeLimit"/> that is no time to wait.</summary>
+    /// <exception cref="FrontendBuildException">It is not one.</exception>
+    private void RequireSitePagesTimeLimit()
+    {
+        var limit = Options.SitePagesTimeLimit;
+        if (limit != Timeout.InfiniteTimeSpan && (limit <= TimeSpan.Zero || limit.TotalMilliseconds > int.MaxValue))
+        {
+            throw new FrontendBuildException($"PlatformFrontendOptions.SitePagesTimeLimit is {limit}. Set it to a time of more than zero and at most {TimeSpan.FromMilliseconds(int.MaxValue).Days} days, or to Timeout.InfiniteTimeSpan for no limit.");
+        }
+    }
+
+    /// <summary>Refuses options for prerendering that no build can follow.</summary>
+    /// <exception cref="FrontendBuildException">One of them is such.</exception>
+    private void RequirePreRenderOptions()
+    {
+        if (Options.PreRenderPagesAtOnce is < 1)
+        {
+            throw new FrontendBuildException($"PlatformFrontendOptions.PreRenderPagesAtOnce is {Options.PreRenderPagesAtOnce}. Set it to at least 1, or leave it unset for as many pages as the machine has processors.");
+        }
+
+        var page = Options.PreRenderPageTimeLimit;
+        if (page < TimeSpan.FromSeconds(1) || page > TimeSpan.FromHours(1) || page.Ticks % TimeSpan.TicksPerSecond != 0)
+        {
+            throw new FrontendBuildException($"PlatformFrontendOptions.PreRenderPageTimeLimit is {page}. Set it to whole seconds, from one second to one hour.");
+        }
+
+        var start = Options.BackendStartTimeLimit;
+        if (start != Timeout.InfiniteTimeSpan && start <= TimeSpan.Zero)
+        {
+            throw new FrontendBuildException($"PlatformFrontendOptions.BackendStartTimeLimit is {start}. Set it to a time of more than zero, or to Timeout.InfiniteTimeSpan for no limit.");
+        }
+
+        var wrong = Options.BackendEnvironmentVariables.Keys.FirstOrDefault(k => string.IsNullOrWhiteSpace(k) || k.Contains('=') || k.Contains('\0'));
+        if (wrong != null)
+        {
+            throw new FrontendBuildException($"PlatformFrontendOptions.BackendEnvironmentVariables has an entry named \"{wrong}\", which cannot be the name of an environment variable.");
+        }
+    }
+
     /// <summary>Refuses a <see cref="PlatformFrontendOptions.CompressOutput"/> that is not a <see cref="FrontendCompression"/> value.</summary>
     /// <exception cref="FrontendBuildException">It is not one.</exception>
     private void RequireCompressOutput()
@@ -1179,7 +1508,7 @@ public sealed class PlatformFrontend
     }
 
     /// <summary>Builds one application's site with dx and returns where dx left it.</summary>
-    private async Task<(string Output, bool Shrunk, WasmOptSource Source, IReadOnlyList<string> Warnings, int SharedChunks)> BuildOneAsync(ApplicationPlan plan, FrontendConfiguration configuration, HostTools tools, CancellationToken cancellationToken)
+    private async Task<(string Output, bool Shrunk, WasmOptSource Source, IReadOnlyList<string> Warnings, int SharedChunks)> BuildOneAsync(ApplicationPlan plan, FrontendConfiguration configuration, bool preRender, HostTools tools, CancellationToken cancellationToken)
     {
         var shrinkPlan = ShrinkPlan.Decide(configuration, Options.Shrink, plan.WasmSplit);
         var frontend = plan.FrontendDirectory;
@@ -1203,7 +1532,7 @@ public sealed class PlatformFrontend
         _runner.Say(configuration == FrontendConfiguration.Release
             ? (shrinkPlan.SkipRequested ? $"Building {what}, unshrunk (cargo, wasm-bindgen, Tailwind; Shrink is false) ..." : $"Building {what} (cargo, wasm-bindgen{splitting}, wasm-opt, Tailwind) ...")
             : (plan.WasmSplit ? $"Building {what} for development (cargo, wasm-bindgen{splitting}, wasm-opt, Tailwind) ..." : $"Building {what} for development (cargo, wasm-bindgen, Tailwind) ..."));
-        var arguments = GetDxBuildArguments(configuration, plan.Application.Name, plan.WasmSplit, Options.KeepFunctionNames);
+        var arguments = GetDxBuildArguments(configuration, plan.Application.Name, plan.WasmSplit, Options.KeepFunctionNames, preRender);
         var result = await _runner.RunAsync(tools.DxPath, arguments, frontend, environment, echo: false, cancellationToken: cancellationToken).ConfigureAwait(false);
         var output = GetOutputDirectory(plan, configuration);
         if (!result.Succeeded || !File.Exists(Path.Combine(output, "index.html")))
@@ -1230,6 +1559,7 @@ public sealed class PlatformFrontend
             await ShrinkFilesAsync(output, source, cancellationToken).ConfigureAwait(false);
         }
 
+        CompiledRouteTable.RemoveFromSite(output);
         return (output, dxShrank || shrinkPlan.LibraryShrinks, source, warnings, sharedChunks.Value);
     }
 
@@ -1503,7 +1833,10 @@ public sealed class PlatformFrontend
         return frontend;
     }
 
-    private async Task<string> PrepareBackendAsync(CancellationToken cancellationToken)
+    /// <summary>The backend's assembly: built now in Release when the options name its project, otherwise the one they name.</summary>
+    /// <param name="message">The progress line of the build.</param>
+    /// <param name="cancellationToken">Stops the build.</param>
+    private async Task<string> PrepareBackendAsync(string message, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(Options.BackendProjectPath))
         {
@@ -1521,7 +1854,7 @@ public sealed class PlatformFrontend
             throw new FrontendBuildException($"The backend project '{project}' does not exist.");
         }
 
-        _runner.Say("Building the backend to read its REST endpoints and hubs ...");
+        _runner.Say(message);
         var build = await _runner.RunAsync(
             "dotnet",
             new[] { "build", project, "--configuration", "Release", "--nologo", "--verbosity", "quiet" },

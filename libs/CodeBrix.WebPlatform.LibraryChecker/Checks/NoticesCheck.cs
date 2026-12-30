@@ -6,6 +6,7 @@ using System.Text;
 using CodeBrix.RustTools.Licensing;
 using CodeBrix.RustTools.Notices;
 using CodeBrix.RustTools.Projects;
+using CodeBrix.WebPlatform.LibraryChecker.PatchedCrates;
 
 namespace CodeBrix.WebPlatform.LibraryChecker.Checks;
 
@@ -111,10 +112,14 @@ public static class NoticesCheck
     /// <param name="layout">The repository's folders.</param>
     /// <param name="audits">The license audits.</param>
     /// <exception cref="FileNotFoundException">The notices header file is missing.</exception>
+    /// <exception cref="InvalidDataException">The header lacks the line for the hand-patched crates,
+    /// or a patched crate cannot be made from its records.</exception>
     public static string Generate(RepositoryLayout layout, LicenseAudits audits)
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(audits);
+        var patched = PatchedCrate.LoadAll(layout).Where(c => c.Patches.Count > 0).ToList();
+        var modified = PatchedCrateList.Names(patched);
         var lockFile = CargoLockFile.Load(layout.PlatformCrateSetLock);
         var linkedIds = new HashSet<string>(audits.Application.Findings.Select(f => f.PackageId), StringComparer.Ordinal);
         var vendoredOnly = audits.Vendored.Findings.Where(f => !linkedIds.Contains(f.PackageId)).ToList();
@@ -127,7 +132,7 @@ public static class NoticesCheck
                     + "platform's crates (the shared crate's dependencies and the Dioxus features the platform offers;\n"
                     + "an application compiles in those it uses). Their source is in the archive platform-crates.zip\n"
                     + "of the CodeBrix.WebPlatform.FrontendBuilder package, and in the repository at\n"
-                    + $"{layout.Relative(layout.PlatformVendor)}, unmodified - except web-sys, which is modified as the header\n"
+                    + $"{layout.Relative(layout.PlatformVendor)}, unmodified - except {JoinNames(modified)}, which {(modified.Count == 1 ? "is" : "are")} modified as the header\n"
                     + "above says (each modified file carries a notice of the change).",
                 Report = audits.Application,
                 LockFile = lockFile,
@@ -137,13 +142,123 @@ public static class NoticesCheck
                 Title = "PART 2 - the platform's crates that are carried but not compiled into an application",
                 Introduction = "These crates are named by the platform's Cargo.lock (for other platforms, for build scripts and\n"
                     + "procedural macros, or for features that are switched off), so `cargo vendor` takes them too\n"
-                    + "and the package carries them, unmodified. None of their code is in an application's\n"
+                    + $"and the package carries them, unmodified{ExceptIn(vendoredOnly, modified)}. None of their code is in an application's\n"
                     + "WebAssembly file.",
                 Report = new LicenseAuditReport { Findings = vendoredOnly, Policy = audits.Vendored.Policy, Scope = audits.Vendored.Scope },
                 LockFile = lockFile,
             },
         };
-        return ThirdPartyNoticesGenerator.Generate(sections, new ThirdPartyNoticesOptions { Header = ReadHeader(layout.PlatformNoticesHeaderFile) });
+        return ThirdPartyNoticesGenerator.Generate(sections, new ThirdPartyNoticesOptions { Header = PlatformHeader(ReadHeader(layout.PlatformNoticesHeaderFile), patched) });
+    }
+
+    /// <summary>
+    /// The line of the platform crates' notices header in whose place the statement on the
+    /// hand-patched crates is written (<see cref="HandPatchedStatement"/>).
+    /// </summary>
+    public const string HandPatchedPlaceholder = "@HAND-PATCHED-CRATES@";
+
+    /// <summary>
+    /// Puts the statement on the hand-patched crates into the header.
+    /// </summary>
+    /// <param name="header">The hand-written header, with <see cref="HandPatchedPlaceholder"/> on a line of its own.</param>
+    /// <param name="patched">The crates with at least one patch.</param>
+    /// <exception cref="InvalidDataException">The header lacks the line, or a crate cannot be made from its records.</exception>
+    internal static string PlatformHeader(string header, IReadOnlyList<PatchedCrate> patched)
+    {
+        var line = "\n" + HandPatchedPlaceholder + "\n";
+        if (!header.Contains(line, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"The platform crates' notices header has no line '{HandPatchedPlaceholder}', in whose place the statement on the hand-patched crates is written.");
+        }
+
+        return header.Replace(line, "\n" + HandPatchedStatement(patched) + "\n", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// What the notices say of the crates changed by hand-written patches - which files were
+    /// changed, by whom, under which licence, and where every change is recorded - and that every
+    /// other crate is unmodified.
+    /// </summary>
+    /// <param name="patched">The crates with at least one patch.</param>
+    internal static string HandPatchedStatement(IReadOnlyList<PatchedCrate> patched)
+    {
+        var paragraphs = new List<string>();
+        foreach (var crate in patched)
+        {
+            var scratch = Path.Combine(Path.GetTempPath(), "webplatform-librarychecker-notices-" + Guid.NewGuid().ToString("N"));
+            CratePatchResult result;
+            try
+            {
+                result = CratePatch.Build(crate, scratch);
+            }
+            finally
+            {
+                if (Directory.Exists(scratch))
+                {
+                    Directory.Delete(scratch, recursive: true);
+                }
+            }
+
+            var changes = new List<string>();
+            if (result.ModifiedFiles.Count > 0)
+            {
+                changes.Add("changed: " + string.Join(", ", result.ModifiedFiles));
+            }
+
+            if (result.AddedFiles.Count > 0)
+            {
+                changes.Add("added: " + string.Join(", ", result.AddedFiles));
+            }
+
+            if (result.RemovedFiles.Count > 0)
+            {
+                changes.Add("removed: " + string.Join(", ", result.RemovedFiles));
+            }
+
+            paragraphs.Add(
+                $"{crate.Name} is MODIFIED. The platform's copy is the crates.io release {crate.Version}, changed by the CodeBrix.WebPlatform project with the numbered patches recorded in its repository (src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/{crate.Name}; PATCH-NOTES.txt there says what each one changes and why). Files {string.Join("; ", changes)}. "
+                + $"Each of those files carries, as its first lines, a notice of the change, and each changed place a comment that starts \"{CratePatch.ChangeMarker}\"; every other file is byte for byte as crates.io published it. {crate.Name} is used under the Apache License 2.0 (elected from the licenses it offers); "
+                + (result.LicenceAdded
+                    ? $"the crates.io release carries no license file, so the license text was put into the crate ({PatchedCrate.LicenceFileName}); it is reproduced below. "
+                    : "its license text travels inside the crate and is reproduced below. ")
+                + "Every notice of the crate is kept, and the crates.io release has no NOTICE file.");
+        }
+
+        paragraphs.Add("Every other crate is exactly as crates.io published it.");
+        return string.Join("\n\n", paragraphs.Select(p => Wrap(p, 78)));
+    }
+
+    private static string Wrap(string text, int width)
+    {
+        var result = new StringBuilder();
+        var length = 0;
+        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (length > 0 && length + 1 + word.Length > width)
+            {
+                result.Append('\n');
+                length = 0;
+            }
+            else if (length > 0)
+            {
+                result.Append(' ');
+                length++;
+            }
+
+            result.Append(word);
+            length += word.Length;
+        }
+
+        return result.ToString();
+    }
+
+    private static string JoinNames(IReadOnlyList<string> names)
+        => names.Count == 1 ? names[0] : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[names.Count - 1];
+
+    private static string ExceptIn(IEnumerable<CrateLicenseFinding> findings, IReadOnlyList<string> modified)
+    {
+        var here = findings.Select(f => f.CrateName).Where(n => modified.Contains(n, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal).ToList();
+        return here.Count == 0 ? string.Empty : $" (except {JoinNames(here)}, modified as the header above says)";
     }
 
     /// <summary>
@@ -201,7 +316,17 @@ public static class NoticesCheck
     {
         const string name = "Notices: the platform crates', the distributed tools' and the tool sources' notices are up to date";
         var problems = new List<string>();
-        foreach (var (path, expected) in Expected(layout, audits))
+        List<(string Path, string Text)> files;
+        try
+        {
+            files = Expected(layout, audits).ToList();
+        }
+        catch (InvalidDataException exception)
+        {
+            return new CheckResult(name, new[] { $"the notices cannot be written: {exception.Message}" });
+        }
+
+        foreach (var (path, expected) in files)
         {
             var shown = layout.Relative(path);
             if (!File.Exists(path))

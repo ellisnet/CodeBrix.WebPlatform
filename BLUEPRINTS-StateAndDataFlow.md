@@ -920,6 +920,10 @@ pub fn TimeLog() -> Element {
     let mut page = use_signal(|| 1i32);
 ```
 
+**Watch for.** This is a signed-in page. On a public page that is prerendered,
+ask `browser::today_if_known()` in the component's body instead ("Leave open
+what only the visitor's browser knows" in BLUEPRINTS-PrerenderedPages.md).
+
 **See also.** "Describe date-range presets as an enum with keys, labels and
 ranges" (the `RangePreset` used here); AGENT-README.txt, THE SHARED RUST CRATE
 (`browser::today`).

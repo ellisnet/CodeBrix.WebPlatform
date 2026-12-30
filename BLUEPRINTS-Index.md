@@ -87,6 +87,8 @@ in BLUEPRINTS-NotYetCovered.md.
 **The frontend: structure, routing, state, components and styling**
 
 - [BLUEPRINTS-RoutingAndNavigation.md](BLUEPRINTS-RoutingAndNavigation.md) - Which page shows and how the visitor moves: the route enum with one or two layouts, a typed catch-all route and the not-found pages, query strings carried into fields, the opened address kept before the router rewrites it, router links within an application and plain anchors between applications, and content-driven routes with next and previous pages.
+- [BLUEPRINTS-RobotsAndSitemap.md](BLUEPRINTS-RobotsAndSitemap.md) - How a site tells search engines which pages it has: `robots.txt` and the sitemap switched on in the build program or its project file, the `Sitemap` derive and the markings on a route enum with exactly what the build writes for them, whole signed-in applications and child routers, the one backend class that lists the pages of dynamic routes, and the build's report, its limits and what stops it.
+- [BLUEPRINTS-PrerenderedPages.md](BLUEPRINTS-PrerenderedPages.md) - Pages whose text is in the HTML the server sends, and to which the application is then attached: switching it on, starting a frontend that also runs on the build machine, leaving open what only the visitor's browser knows - the date, the window, WebGPU, who is signed in - classes in place of inline styles, a backend that starts quietly for the build, the report of skipped pages, what a visitor gets, a page drawn afresh in place, real 404 answers, and the browser test of every page.
 - [BLUEPRINTS-StateAndDataFlow.md](BLUEPRINTS-StateAndDataFlow.md) - Where a frontend keeps its state and how backend data reaches the page: the signed-in session and short notices in global signals, resources through the generated client with loading, failed, empty and full states, filters feeding a memo that builds the request, previous results kept on screen while new ones load, dates and ranges as pure tested functions, context shared by a layout, and state that lives across lazily loaded pieces and render loops.
 - [BLUEPRINTS-ComponentsAndForms.md](BLUEPRINTS-ComponentsAndForms.md) - The pieces a page is built from: responsive signed-in, console and public frames with a skip link, cards, page headers, badges, inline SVG icons and a logo, loading, empty and error states, toasts in a live region, modals and confirmations, accessible form fields and controls, one form for new and edit, charts drawn in markup under a strict Content-Security-Policy, and loading overlays, carousels and scene windows for pages with pictures.
 - [BLUEPRINTS-ListsFiltersAndDashboards.md](BLUEPRINTS-ListsFiltersAndDashboards.md) - Pages that show many items of one kind: a date-range filter with presets, choices that narrow with another filter, a pager over a paged backend list, stacked cards on a phone and a table on a wider screen, row actions with a busy marker, empty lists that point at what is missing, add, edit and delete dialogs driven by one enum, and a dashboard built from one summary request.
@@ -364,6 +366,57 @@ in BLUEPRINTS-NotYetCovered.md.
 - [Serve many scenes of one kind from one page component keyed by an id](BLUEPRINTS-RoutingAndNavigation.md#serve-many-scenes-of-one-kind-from-one-page-component-keyed-by-an-id)
 - [Offer the next and previous pages of a list fetched from the backend](BLUEPRINTS-RoutingAndNavigation.md#offer-the-next-and-previous-pages-of-a-list-fetched-from-the-backend)
 - [React once to each new page in the layout and stop the previous page's timers](BLUEPRINTS-RoutingAndNavigation.md#react-once-to-each-new-page-in-the-layout-and-stop-the-previous-pages-timers)
+
+### RobotsAndSitemap
+
+- [Turn on robots.txt and the sitemap for a release build](BLUEPRINTS-RobotsAndSitemap.md#turn-on-robotstxt-and-the-sitemap-for-a-release-build)
+- [Set the settings in the build program's project file](BLUEPRINTS-RobotsAndSitemap.md#set-the-settings-in-the-build-programs-project-file)
+- [Give several applications their own settings](BLUEPRINTS-RobotsAndSitemap.md#give-several-applications-their-own-settings)
+- [Mark the routes and read what the build writes](BLUEPRINTS-RobotsAndSitemap.md#mark-the-routes-and-read-what-the-build-writes)
+- [Choose between leaving a page out and disallowing it](BLUEPRINTS-RobotsAndSitemap.md#choose-between-leaving-a-page-out-and-disallowing-it)
+- [Mark a whole application as signed-in](BLUEPRINTS-RobotsAndSitemap.md#mark-a-whole-application-as-signed-in)
+- [Mark the routes of a child router](BLUEPRINTS-RobotsAndSitemap.md#mark-the-routes-of-a-child-router)
+- [Keep the first segment of a disallowed route fixed](BLUEPRINTS-RobotsAndSitemap.md#keep-the-first-segment-of-a-disallowed-route-fixed)
+- [List the pages of dynamic routes from one class in the backend](BLUEPRINTS-RobotsAndSitemap.md#list-the-pages-of-dynamic-routes-from-one-class-in-the-backend)
+- [Read the page class's data without starting the backend](BLUEPRINTS-RobotsAndSitemap.md#read-the-page-classs-data-without-starting-the-backend)
+- [Check the addresses of the page class in a test](BLUEPRINTS-RobotsAndSitemap.md#check-the-addresses-of-the-page-class-in-a-test)
+- [Read what the build says about the pages](BLUEPRINTS-RobotsAndSitemap.md#read-what-the-build-says-about-the-pages)
+- [Know what stops the build and what it leaves behind](BLUEPRINTS-RobotsAndSitemap.md#know-what-stops-the-build-and-what-it-leaves-behind)
+- [Report the site files from the build program](BLUEPRINTS-RobotsAndSitemap.md#report-the-site-files-from-the-build-program)
+- [Test the files on the running backend](BLUEPRINTS-RobotsAndSitemap.md#test-the-files-on-the-running-backend)
+
+### PrerenderedPages
+
+- [Prerender the public pages of an application](BLUEPRINTS-PrerenderedPages.md#prerender-the-public-pages-of-an-application)
+- [Start the frontend so that the build machine can run it](BLUEPRINTS-PrerenderedPages.md#start-the-frontend-so-that-the-build-machine-can-run-it)
+- [Leave one page or an area out of prerendering](BLUEPRINTS-PrerenderedPages.md#leave-one-page-or-an-area-out-of-prerendering)
+- [Leave open what only the visitor's browser knows](BLUEPRINTS-PrerenderedPages.md#leave-open-what-only-the-visitors-browser-knows)
+- [Ask the browser something of your own after the attach](BLUEPRINTS-PrerenderedPages.md#ask-the-browser-something-of-your-own-after-the-attach)
+- [Read a visitor's kept setting after the attach](BLUEPRINTS-PrerenderedPages.md#read-a-visitors-kept-setting-after-the-attach)
+- [Hold the place of what depends on the visitor's day](BLUEPRINTS-PrerenderedPages.md#hold-the-place-of-what-depends-on-the-visitors-day)
+- [Make the ids of a drawing from its content](BLUEPRINTS-PrerenderedPages.md#make-the-ids-of-a-drawing-from-its-content)
+- [Show who is signed in on a public page](BLUEPRINTS-PrerenderedPages.md#show-who-is-signed-in-on-a-public-page)
+- [Load the page's text through the generated client](BLUEPRINTS-PrerenderedPages.md#load-the-pages-text-through-the-generated-client)
+- [Set the title, the classes and the head elements](BLUEPRINTS-PrerenderedPages.md#set-the-title-the-classes-and-the-head-elements)
+- [Keep browser-only code out of the build machine's program](BLUEPRINTS-PrerenderedPages.md#keep-browser-only-code-out-of-the-build-machines-program)
+- [Give a WebGPU area its words and its space](BLUEPRINTS-PrerenderedPages.md#give-a-webgpu-area-its-words-and-its-space)
+- [Replace inline styles with classes](BLUEPRINTS-PrerenderedPages.md#replace-inline-styles-with-classes)
+- [Write HTML that a browser reads as you wrote it](BLUEPRINTS-PrerenderedPages.md#write-html-that-a-browser-reads-as-you-wrote-it)
+- [Mark not-found pages with noindex](BLUEPRINTS-PrerenderedPages.md#mark-not-found-pages-with-noindex)
+- [Start the backend quietly for the build](BLUEPRINTS-PrerenderedPages.md#start-the-backend-quietly-for-the-build)
+- [Give the backend its settings while the site is built](BLUEPRINTS-PrerenderedPages.md#give-the-backend-its-settings-while-the-site-is-built)
+- [Slow the drawing down for a backend that cannot follow](BLUEPRINTS-PrerenderedPages.md#slow-the-drawing-down-for-a-backend-that-cannot-follow)
+- [Prerender a site with very many pages](BLUEPRINTS-PrerenderedPages.md#prerender-a-site-with-very-many-pages)
+- [Read why a page was not prerendered](BLUEPRINTS-PrerenderedPages.md#read-why-a-page-was-not-prerendered)
+- [Know what stops a build with prerendered pages](BLUEPRINTS-PrerenderedPages.md#know-what-stops-a-build-with-prerendered-pages)
+- [Fail the build when a page is skipped](BLUEPRINTS-PrerenderedPages.md#fail-the-build-when-a-page-is-skipped)
+- [Know what a visitor gets with a prerendered page](BLUEPRINTS-PrerenderedPages.md#know-what-a-visitor-gets-with-a-prerendered-page)
+- [Find out why a page was drawn afresh in place](BLUEPRINTS-PrerenderedPages.md#find-out-why-a-page-was-drawn-afresh-in-place)
+- [Answer unknown addresses with a real 404](BLUEPRINTS-PrerenderedPages.md#answer-unknown-addresses-with-a-real-404)
+- [Keep a prerendered page light](BLUEPRINTS-PrerenderedPages.md#keep-a-prerendered-page-light)
+- [Test that the application attaches to every prerendered page](BLUEPRINTS-PrerenderedPages.md#test-that-the-application-attaches-to-every-prerendered-page)
+- [Look at one page as a crawler gets it](BLUEPRINTS-PrerenderedPages.md#look-at-one-page-as-a-crawler-gets-it)
+- [Check the not-known state in a native test](BLUEPRINTS-PrerenderedPages.md#check-the-not-known-state-in-a-native-test)
 
 ### StateAndDataFlow
 

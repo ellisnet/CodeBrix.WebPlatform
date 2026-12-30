@@ -1,0 +1,62 @@
+diff -ruN a/src/diff/component.rs b/src/diff/component.rs
+--- a/src/diff/component.rs
++++ b/src/diff/component.rs
+@@ -50,7 +50,11 @@
+             // If it is suspended, we need to diff it but write the mutations nothing
+             // Note: It is important that we still diff the scope even if it is suspended, because the scope may render other child components which may change between renders
+             let mut render_to = to.filter(|_| self.runtime.scope_should_render(scope));
+-            old.diff_node(new_real_nodes, self, render_to.as_deref_mut());
++            // CodeBrix change: nodes that are not on the page are diffed without writing to it. The check above
++            // asks the nearest suspense boundary only, and one further out may be showing its fallback.
++            let on_page = old.is_on_page(self);
++            let write_to = render_to.as_deref_mut().filter(|_| on_page);
++            old.diff_node(new_real_nodes, self, write_to);
+ 
+             self.scopes[scope.0].last_rendered_node = Some(LastRenderedNode::new(new_nodes));
+ 
+diff -ruN a/src/diff/node.rs b/src/diff/node.rs
+--- a/src/diff/node.rs
++++ b/src/diff/node.rs
+@@ -209,6 +209,29 @@
+         last
+     }
+ 
++    // CodeBrix change: new, for the scope and the suspense boundary that are drawn again.
++    /// Whether this node is on the page now: its first element, text or placeholder has an id. A node that
++    /// was created or moved behind a suspense fallback has none.
++    pub(crate) fn is_on_page(&self, dom: &VirtualDom) -> bool {
++        let mount_id = self.mount.get();
++        if !mount_id.mounted() {
++            return false;
++        }
++        match self.get_dynamic_root_node_and_id(0) {
++            None => dom.get_mounted_root_node(mount_id, 0) != ElementId::default(),
++            Some((idx, Placeholder(_) | Text(_))) => {
++                dom.get_mounted_dyn_node(mount_id, idx) != usize::MAX
++            }
++            Some((_, Fragment(children))) => {
++                children.first().is_some_and(|child| child.is_on_page(dom))
++            }
++            Some((idx, Component(_))) => dom
++                .get_scope(ScopeId(dom.get_mounted_dyn_node(mount_id, idx)))
++                .and_then(|scope| scope.try_root_node())
++                .is_some_and(|node| node.is_on_page(dom)),
++        }
++    }
++
+     /// Diff the two text nodes
+     ///
+     /// This just sets the text of the node if it's different.
+diff -ruN a/src/suspense/component.rs b/src/suspense/component.rs
+--- a/src/suspense/component.rs
++++ b/src/suspense/component.rs
+@@ -460,6 +460,9 @@
+             let suspense_context = scope.state().suspense_boundary().unwrap().clone();
+             let suspended_nodes = suspense_context.suspended_nodes();
+             let suspended = !suspense_context.suspended_futures().is_empty();
++            // CodeBrix change: a boundary that is not on the page itself, because one further out shows its
++            // fallback, is diffed without writing to the page.
++            let to = to.filter(|_| last_rendered_node.is_on_page(dom));
+             match (suspended_nodes, suspended) {
+                 // We already have suspended nodes that still need to be suspended
+                 // Just diff the normal and suspended nodes

@@ -1,0 +1,152 @@
+================================================================================
+PATCH NOTES: dioxus-core (the virtual page of Dioxus: components, and the changes
+they make to the page)
+================================================================================
+
+The platform's dioxus-core (Rust/vendor/dioxus-core-<version>) is the crates.io
+archive beside this file, whose checksum is in the .sha256 file, with the
+numbered patch files of this folder applied in order. Nothing else may differ:
+`LibraryChecker patches` makes the crate again from the archive and the patches
+and compares it with the vendored folder byte for byte.
+
+dioxus-core is a crate of the Dioxus project (https://github.com/DioxusLabs/
+dioxus, packages/core). It is compiled into every frontend, prerendered or not.
+The packaged dx has a copy of its own among the tools' crates
+(tools/dx-native-tools), which is NOT patched: it draws no application's page.
+
+HOW A PATCH IS WRITTEN AND TAKEN IN: MAINTAINER-README.txt at the repository
+root, PLATFORM CRATES PATCHED BY HAND.
+
+THE PATCHES
+-----------
+The patches, in the order they apply:
+  0001-given-back-ids-are-forgotten.patch    no two nodes of a page get one id
+  0002-no-writes-for-nodes-off-the-page.patch
+                                             what is behind a suspense fallback
+                                             writes nothing to the page
+
+Both mend a defect of upstream's in SuspenseBoundary, to be reported there. THEY
+BELONG TOGETHER: 0002 knows by the forgotten ids what is not on the page, and
+0001 alone does harm (see its entry). Neither adds a public name or a cargo
+feature, and neither changes anything for an application whose boundaries do not
+go behind their fallback again after they were shown.
+
+What a visitor sees without them. When a boundary that was shown goes behind its
+fallback again, Dioxus gives back the ids of its nodes but leaves them written
+down, and gives them back once more when a node changes there. The id may belong
+to another node by then, and is handed out again: two nodes of the page have it.
+From then on a change to the one can reach the other: a text or a class that
+does not change, or the wrong element removed. When the other one is a text or
+the comment of an empty place, setting an attribute on it stops with
+"node.setAttribute is not a function", and the application is dead in that tab:
+no link and no button does anything any more. An ORDINARY application can get
+there when the answers of the backend come before a lazily loaded piece, for
+example. An application that is attached to a PRERENDERED page always has that
+order, because the answers are in the page. And when a component outside the
+application's boundary waits longer than what is inside it, an application can
+lose its whole page: Dioxus then writes over the root element, and the page is
+empty.
+
+HOW THIS GOES WITH dioxus-web's PATCH 0010, which binds a number that two nodes
+have to the node an ordinary draw would leave it with: with the patches here no
+two nodes have one, so its account finds nothing to settle. It stays as the net
+under the attach, should an id ever be given to two nodes in another way.
+
+
+0001-given-back-ids-are-forgotten.patch
+  What it changes: in src/diff/node.rs, where the ids of a template's first
+    nodes, of texts and empty places, and of elements with an attribute that can
+    change are given back, the mount gets the value of a mount that was never
+    drawn: 0, or usize::MAX for a text or an empty place. Giving those back is
+    nothing, by upstream's own rule (`try_reclaim`).
+  Why: an id that was given back must not be given back a second time.
+  Effect: ids stay unique. Where a boundary goes behind its fallback again, nodes
+    drawn later can get other numbers than without the patch.
+  When it can be dropped: when upstream no longer gives an id back twice. Take
+    both patches out and run the shared crate's test (WHAT A DIOXUS UPGRADE MUST
+    LOOK AT): it says so. NEVER without 0002: Dioxus goes on writing for nodes
+    behind the fallback of an OUTER boundary, and with the ids forgotten those
+    changes are aimed at 0, the application's root element, which can be removed
+    with the whole page in it, and at usize::MAX, where there is no node.
+
+0002-no-writes-for-nodes-off-the-page.patch
+  What it changes: a component (src/diff/component.rs) and a SuspenseBoundary
+    (src/suspense/component.rs) that are drawn again write their changes only
+    when what they drew before is on the page. Whether it is says the new
+    function VNode::is_on_page (src/diff/node.rs): its first element, text or
+    empty place has an id.
+  Why: upstream asks the nearest boundary only whether it shows its fallback,
+    and a boundary does not ask at all. Dioxus puts a boundary of its own round
+    every application (src/root_wrapper.rs), so an application with one
+    boundary has one within another already. When something outside the inner
+    one suspends, everything is taken off the page, and what is under the inner
+    one went on writing to nodes that are gone.
+  Effect: nothing is written for a node that is not on the page; it is created
+    with its newest content when the boundary shows it. Which components run,
+    and when, is unchanged. THE ONE CHANGE OF BEHAVIOUR: an effect (`use_effect`)
+    of a component that is created, or comes out of its own suspense, behind the
+    fallback of an OUTER boundary runs when the outer boundary shows it, and not
+    while it is hidden. No effect is lost and none runs more often. A component
+    drawn again costs one look down to its first element.
+  When it can be dropped: with 0001; or when upstream writes nothing for what is
+    behind the fallback of any boundary, however far out.
+
+
+WHAT A DIOXUS UPGRADE MUST LOOK AT
+----------------------------------
+A patch that still applies can still be wrong. In the new Dioxus:
+  - EVERY PLACE THAT GIVES IDS BACK (`reclaim(` in src/diff): each has to forget
+    the id, or 0002 takes a node for one that is on the page.
+  - THE VALUES OF A NEW MOUNT (VNode::create, the VNodeMount it inserts): 0 and
+    usize::MAX, and `try_reclaim` (src/arena.rs) passing over both.
+  - EVERY PLACE THAT DRAWS AGAIN WITH A WRITER: `run_and_diff_scope` leads to
+    `diff_scope` and SuspenseBoundaryProps::diff only. A third one has to ask
+    is_on_page too.
+  - The test of the shared crate (src/prerender/page_ids_tests.rs): over many
+    combinations of timings, no two nodes have one id, and no change is aimed at
+    the root element or at no node. Run it on the new dioxus-core WITHOUT the
+    patches first: when both of its tests pass, they are no longer needed.
+
+
+WHAT THE TOOL ADDS BY RULE (never written into a patch)
+-------------------------------------------------------
+  - THE CHANGE NOTICE, as the first lines of every file that differs from the
+    archive and of every file the patches add, and of no other file: plain
+    comments saying that the file is modified from (or added to) the crates.io
+    release of this version by the CodeBrix.WebPlatform project, that each
+    changed place carries a comment that starts "CodeBrix change:", and that
+    every change is recorded in this folder. Its exact text is in
+    CratePatch.ChangeNotice (libs/CodeBrix.WebPlatform.LibraryChecker/
+    PatchedCrates). It names no person and carries no date and no version of
+    ours, so it does not go stale.
+  - LICENSE-APACHE, the file beside this one, put into the crate folder,
+    because the crates.io archive carries no licence text.
+  - .cargo-checksum.json for the new contents, with the archive's crates.io
+    checksum as its "package" entry (so no Cargo.lock that records the crate
+    moves).
+
+
+THE LICENCE
+-----------
+dioxus-core is offered as MIT OR Apache-2.0; the licence elected for the platform's
+copy is Apache-2.0, like web-sys's. The conditions of its section 4 for
+redistributing the crate when it is modified are met so:
+  4(a) a copy of the licence: the crates.io archive carries none (no crate of
+       the Dioxus project does), so the tool puts LICENSE-APACHE into the
+       patched crate, wherever the crate travels, and the generated notices
+       reproduce it. The text is the Apache License 2.0 exactly as the Apache
+       Software Foundation publishes it (byte for byte the LICENSE-APACHE file
+       of the web-sys crate). The gate requires it in the crate.
+  4(b) prominent notices in modified files: THE CHANGE NOTICE above, required
+       in every modified and added file and refused anywhere else by the gate.
+       The change is also stated in the platform crates' notices and in the
+       root THIRD-PARTY-NOTICES.txt; the gate requires both.
+  4(c) retaining notices: the gate refuses a patch that takes out a line with
+       a copyright or licence statement.
+  4(d) a NOTICE file: the crates.io archive ships none; the gate fails if an
+       archive does, so that its text is carried before such a release is
+       taken.
+
+================================================================================
+END OF PATCH NOTES
+================================================================================

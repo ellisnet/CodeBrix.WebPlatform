@@ -91,10 +91,13 @@ internal static class OutputCompressor
     /// <param name="compression">The copies to write.</param>
     /// <param name="extensions">The compressible extensions (from <see cref="RequireExtensions"/>).</param>
     /// <param name="cancellationToken">Stops the work between files.</param>
+    /// <param name="removeStaleCopies">Whether stale copies are looked for. <c>false</c> when
+    /// <paramref name="relativeFiles"/> are not ALL files of the application: a <c>.br</c> /
+    /// <c>.gz</c> file that is not among them may then be a file in its own right.</param>
     /// <returns>What was written and removed.</returns>
     /// <exception cref="FrontendBuildException">A file could not be read or a copy could not be
     /// written.</exception>
-    internal static FrontendCompressionResult Compress(string applicationDirectory, IEnumerable<string> relativeFiles, FrontendCompression compression, IReadOnlyCollection<string> extensions, CancellationToken cancellationToken = default)
+    internal static FrontendCompressionResult Compress(string applicationDirectory, IEnumerable<string> relativeFiles, FrontendCompression compression, IReadOnlyCollection<string> extensions, CancellationToken cancellationToken = default, bool removeStaleCopies = true)
     {
         var stopwatch = Stopwatch.StartNew();
         var files = new HashSet<string>(relativeFiles.Select(f => f.Replace('\\', '/')).Where(f => !BuildOutputFolder.IsIgnoreFile(f)), StringComparer.Ordinal);
@@ -134,7 +137,7 @@ internal static class OutputCompressor
             results.AddRange(done);
         }
 
-        removed += RemoveStaleCopies(applicationDirectory, files);
+        removed += removeStaleCopies ? RemoveStaleCopies(applicationDirectory, files) : 0;
         return new FrontendCompressionResult(compression, results, removed, stopwatch.Elapsed);
     }
 

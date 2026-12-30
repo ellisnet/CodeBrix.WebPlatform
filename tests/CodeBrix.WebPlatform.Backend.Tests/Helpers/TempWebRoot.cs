@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Text;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.Core.PreRendering;
 using CodeBrix.WebPlatform.FrontendBuilder.Applications;
 
 namespace CodeBrix.WebPlatform.Backend.Tests.Helpers;
@@ -37,6 +39,9 @@ public sealed class TempWebRoot : IDisposable
 
     /// <summary>The built frontend (frontend-built): what the frontend build writes.</summary>
     public string BuiltPath { get; }
+
+    /// <summary>The document of a prerendered page, by the address the page was prerendered for.</summary>
+    public static string PageDocument(string address) => $"<!doctype html><html><body>the prerendered page {address}</body></html>";
 
     public static string NamedIndex(string name) => $"<!doctype html><html><body>{name} application</body></html>";
 
@@ -89,6 +94,25 @@ public sealed class TempWebRoot : IDisposable
         {
             FrontendManifestWriter.Write(BuiltPath, applications);
         }
+    }
+
+    /// <summary>
+    /// Writes the prerendered document of a page where the frontend build writes it, with its
+    /// compressed copies when asked for.
+    /// </summary>
+    /// <param name="application">The page's application.</param>
+    /// <param name="address">The page's address in the application, percent-encoded.</param>
+    /// <param name="copies">Whether the .br and .gz copies are written too.</param>
+    /// <returns>The document's full path.</returns>
+    public string WritePreRendered(FrontendApplication application, string address, bool copies = false)
+    {
+        var file = PreRenderedPages.GetFile(application, address);
+        if (copies)
+        {
+            this.WriteWithCopies(file, Encoding.UTF8.GetBytes(PageDocument(address)));
+        }
+
+        return WriteBuilt(file, PageDocument(address));
     }
 
     public void Dispose()

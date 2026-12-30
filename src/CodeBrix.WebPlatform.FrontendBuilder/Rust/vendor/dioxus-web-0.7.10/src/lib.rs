@@ -1,3 +1,11 @@
+// ===============================================================================================
+// NOTICE OF CHANGE (Apache License, Version 2.0, section 4(b)): this file is MODIFIED from the
+// crates.io release of dioxus-web 0.7.10 by the CodeBrix.WebPlatform project. Each changed place
+// carries a comment that starts with "CodeBrix change:".
+// Every change to the crate, with its reason, is recorded in the CodeBrix.WebPlatform repository
+// (https://github.com/ellisnet/CodeBrix.WebPlatform), in
+// src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/dioxus-web.
+// ===============================================================================================
 #![doc(html_logo_url = "https://avatars.githubusercontent.com/u/79236386")]
 #![doc(html_favicon_url = "https://avatars.githubusercontent.com/u/79236386")]
 #![deny(missing_docs)]
@@ -36,6 +44,16 @@ pub use data_transfer::*;
 #[cfg(all(feature = "devtools", debug_assertions))]
 mod devtools;
 
+// CodeBrix change: settle, then attach to a page that arrived with its HTML.
+#[cfg(feature = "attach")]
+pub mod attach;
+
+#[cfg(all(feature = "attach", feature = "hydrate"))]
+compile_error!(
+    "the features `attach` and `hydrate` of dioxus-web exclude each other: each has a way of its \
+     own to take over a page that arrived with its HTML; switch one of them off"
+);
+
 mod hydration;
 #[allow(unused)]
 pub use hydration::*;
@@ -72,7 +90,15 @@ pub async fn run(mut virtual_dom: VirtualDom, web_config: Config) -> ! {
     let mut hydration_receiver: Option<futures_channel::mpsc::UnboundedReceiver<SuspenseMessage>> =
         None;
 
-    if should_hydrate {
+    // CodeBrix change: a page that arrived with its HTML is attached to, not drawn.
+    #[cfg(feature = "attach")]
+    let attached = attach::run(&mut virtual_dom, &mut websys_dom).await;
+    #[cfg(not(feature = "attach"))]
+    let attached = false;
+
+    if attached {
+        // The application is bound to its page; there is nothing to draw.
+    } else if should_hydrate {
         // If we are hydrating, then the hotreload message might actually have a patch for us to apply.
         // Let's wait for a moment to see if we get a hotreload message before we start hydrating.
         // That way, the hydration will use the same functions that the server used to serialize the data.

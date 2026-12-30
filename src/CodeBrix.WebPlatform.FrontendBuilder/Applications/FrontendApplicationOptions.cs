@@ -56,6 +56,23 @@ public sealed class FrontendApplicationOptions
     public int? SharedChunkLimit { get; set; }
 
     /// <summary>
+    /// Whether this application's pages are listed in the site's sitemap (see
+    /// <see cref="PlatformFrontendOptions.Sitemap"/>). <c>null</c> (the default) takes
+    /// <see cref="PlatformFrontendOptions.Sitemap"/>, and when that is not set either, it is off.
+    /// <c>false</c> leaves the application out of a sitemap the other applications are in. It acts
+    /// in release builds only.
+    /// </summary>
+    public bool? Sitemap { get; set; }
+
+    /// <summary>
+    /// Whether this application's pages are prerendered (see
+    /// <see cref="PlatformFrontendOptions.PreRender"/>). <c>null</c> (the default) takes
+    /// <see cref="PlatformFrontendOptions.PreRender"/>, and when that is not set either, it is
+    /// off. It acts in release builds only.
+    /// </summary>
+    public bool? PreRender { get; set; }
+
+    /// <summary>
     /// The application's cargo features to switch on for <see cref="PlatformFrontend.ServeAsync(string, System.Threading.CancellationToken)"/>.
     /// When empty, <see cref="PlatformFrontendOptions.ServeFeatures"/> is used.
     /// </summary>

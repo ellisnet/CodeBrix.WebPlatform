@@ -12,7 +12,7 @@ use web_sys::{CloseEvent, Event, MessageEvent, VisibilityState, WebSocket};
 
 use super::protocol;
 use crate::api::ApiError;
-use crate::browser::origin;
+use crate::browser::page_origin;
 use super::transport::{
     EventQueue, Failure, LocalFuture, NegotiateReply, OpenFailed, SendFailed, Socket, Transport, TransportEvent,
 };
@@ -27,7 +27,7 @@ pub(crate) struct WebTransport;
 impl Transport for WebTransport {
     fn negotiate(&self, url: &str, headers: &[(String, String)]) -> LocalFuture<NegotiateReply> {
         let mut request = HTTP
-            .with(|client| client.post(format!("{}{}", origin(), url)))
+            .with(|client| client.post(format!("{}{}", page_origin(), url)))
             .header("Accept", "application/json")
             .fetch_credentials_same_origin()
             .fetch_cache_no_store();
@@ -56,7 +56,7 @@ impl Transport for WebTransport {
     }
 
     fn open(&self, url: &str, events: Rc<EventQueue>) -> Result<Box<dyn Socket>, OpenFailed> {
-        let socket_url = format!("{}{}", protocol::websocket_origin(&origin()), url);
+        let socket_url = format!("{}{}", protocol::websocket_origin(&page_origin()), url);
         // The constructor throws only for an address it cannot use (a SyntaxError): nothing is sent.
         let ws = WebSocket::new(&socket_url).map_err(|error| OpenFailed(format!("{error:?}")))?;
 

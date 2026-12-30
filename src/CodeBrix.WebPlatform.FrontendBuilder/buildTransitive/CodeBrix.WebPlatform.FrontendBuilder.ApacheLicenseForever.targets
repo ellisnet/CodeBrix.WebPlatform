@@ -17,4 +17,45 @@
           Visible="false" />
   </ItemGroup>
 
+  <!--
+    Copies the program that asks the application's backend for the pages of its site
+    (tools/frontend-page-list/) the same way, as frontend-page-list/. The library starts it from
+    there in a process of its own; it is never referenced.
+  -->
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)..\tools\frontend-page-list\**\*"
+          Link="frontend-page-list\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="IfDifferent"
+          Visible="false" />
+  </ItemGroup>
+
+  <!--
+    The settings for robots.txt, the sitemap, the site's address and prerendered pages that a
+    build program with ONE frontend application may write in its project file:
+
+      <WebPlatformRobotsTxt>true</WebPlatformRobotsTxt>
+      <WebPlatformSitemap>true</WebPlatformSitemap>
+      <WebPlatformBaseUrl>https://www.example.com/</WebPlatformBaseUrl>
+      <WebPlatformPreRender>true</WebPlatformPreRender>
+
+    Each one that is set is compiled into the program as an assembly metadata attribute whose key
+    is the property's name, and CodeBrix.WebPlatform.FrontendBuilder reads it from the running
+    program's own (entry) assembly. The values are not checked here: the builder does it, because
+    it alone knows how many applications the program builds and which kind of build it makes. The
+    names are a contract with ProjectFileSettings in that library.
+  -->
+  <ItemGroup>
+    <AssemblyMetadata Include="WebPlatformRobotsTxt" Value="$(WebPlatformRobotsTxt)" Condition="'$(WebPlatformRobotsTxt)' != ''" />
+    <AssemblyMetadata Include="WebPlatformSitemap" Value="$(WebPlatformSitemap)" Condition="'$(WebPlatformSitemap)' != ''" />
+    <AssemblyMetadata Include="WebPlatformBaseUrl" Value="$(WebPlatformBaseUrl)" Condition="'$(WebPlatformBaseUrl)' != ''" />
+    <AssemblyMetadata Include="WebPlatformPreRender" Value="$(WebPlatformPreRender)" Condition="'$(WebPlatformPreRender)' != ''" />
+  </ItemGroup>
+
+  <!-- A program whose assembly attributes the SDK does not write would lose the settings without a word. -->
+  <Target Name="_CheckWebPlatformSiteSettings"
+          BeforeTargets="CoreCompile"
+          Condition="('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and '$(WebPlatformRobotsTxt)$(WebPlatformSitemap)$(WebPlatformBaseUrl)$(WebPlatformPreRender)' != '' and ('$(GenerateAssemblyInfo)' == 'false' or '$(GenerateAssemblyMetadataAttributes)' == 'false')">
+    <Error Text="The WebPlatformRobotsTxt, WebPlatformSitemap, WebPlatformBaseUrl and WebPlatformPreRender properties of $(MSBuildProjectFile) reach the frontend build as assembly metadata, which this project switches off (GenerateAssemblyInfo or GenerateAssemblyMetadataAttributes is false). Remove that switch, or set RobotsTxt, Sitemap, BaseUrl and PreRender in the C# options (PlatformFrontendOptions) instead." />
+  </Target>
+
 </Project>

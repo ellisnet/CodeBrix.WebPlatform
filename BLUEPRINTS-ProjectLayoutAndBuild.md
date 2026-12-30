@@ -905,11 +905,13 @@ directory = "platform/vendor"
 offline = true
 
 # The platform's shared crate by NAME: a path crate of the application's own that names
-# codebrix-webplatform or codebrix-webplatform-types by version gets this frontend's own copy, the
-# crate the frontend compiles in, so that their types are the same.
+# codebrix-webplatform (or its codebrix-webplatform-types or codebrix-webplatform-macros) by
+# version gets this frontend's own copy, the crate the frontend compiles in, so that their types
+# are the same.
 [patch.crates-io]
 codebrix-webplatform = { path = "platform/codebrix-webplatform" }
 codebrix-webplatform-types = { path = "platform/codebrix-webplatform/types" }
+codebrix-webplatform-macros = { path = "platform/codebrix-webplatform/macros" }
 ```
 
 **Watch for.**

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    A real backend program (it has a runtime configuration and a dependency file, as every
+    backend) with a class that lists the pages of its site. The page-list program is started
+    against it. It is never run itself: its Main fails. The class behaves as the environment
+    variable SAMPLE_PAGES says. Test data only; never packed.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\CodeBrix.WebPlatform.Core\CodeBrix.WebPlatform.Core.csproj" />
+    <ProjectReference Include="..\CodeBrix.WebPlatform.PageList.Tests.SampleData\CodeBrix.WebPlatform.PageList.Tests.SampleData.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,11 +1,11 @@
 ================================================================================
-UPGRADE NOTES: web-sys (the browser's bindings) - the platform's one patched
-crate
+UPGRADE NOTES: web-sys (the browser's bindings) - the platform's crate that is
+patched by rule
 ================================================================================
 
 Read the generic procedure, UPGRADING A VENDORED LIBRARY in the
-MAINTAINER-README.txt at the repository root, first, and THE ONE PATCHED
-PLATFORM CRATE: web-sys there. This file holds what is particular to web-sys.
+MAINTAINER-README.txt at the repository root, first, and THE PLATFORM CRATE
+PATCHED BY RULE: web-sys there. This file holds what is particular to web-sys.
 
 WHERE IT COMES FROM
 -------------------

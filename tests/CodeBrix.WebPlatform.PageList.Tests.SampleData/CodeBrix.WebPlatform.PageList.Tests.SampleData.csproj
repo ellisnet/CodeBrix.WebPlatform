@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The data library of the sample backend beside it: a plain class library on Core, whose page
+    class shows that one in an assembly the backend uses is found. Test data only; never packed.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\CodeBrix.WebPlatform.Core\CodeBrix.WebPlatform.Core.csproj" />
+  </ItemGroup>
+
+</Project>

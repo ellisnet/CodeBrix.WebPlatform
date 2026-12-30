@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.FrontendBuilder.Settings;
 using CodeBrix.WebPlatform.FrontendBuilder.SharedCrate;
 
 namespace CodeBrix.WebPlatform.FrontendBuilder.Applications;
@@ -66,6 +67,18 @@ internal sealed class ApplicationPlan
     /// </summary>
     public int SharedChunkLimit { get; private set; }
 
+    /// <summary>
+    /// Whether the application is listed in the sitemap (<see cref="PlatformFrontendOptions.Sitemap"/>),
+    /// resolved. In a release build only: a build step asks <see cref="SiteFeatures"/>.
+    /// </summary>
+    public bool Sitemap { get; private set; }
+
+    /// <summary>
+    /// Whether the application's pages are prerendered (<see cref="PlatformFrontendOptions.PreRender"/>),
+    /// resolved. In a release build only: a build step asks <see cref="SiteFeatures"/>.
+    /// </summary>
+    public bool PreRender { get; private set; }
+
     /// <summary>The cargo features for dx serve.</summary>
     public IReadOnlyList<string> ServeFeatures { get; private set; }
 
@@ -84,12 +97,22 @@ internal sealed class ApplicationPlan
         => application.IsDefault ? RootApplicationText : $"the application '{application.Name}'";
 
     /// <summary>
+    /// Works out the applications of a build program's options, with nothing set in its project file.
+    /// </summary>
+    /// <param name="options">The options.</param>
+    /// <exception cref="ArgumentException">As <see cref="Create(PlatformFrontendOptions, SiteSettings)"/>.</exception>
+    public static IReadOnlyList<ApplicationPlan> Create(PlatformFrontendOptions options)
+        => Create(options, SiteSettings.Create(options, ProjectFileSettings.None));
+
+    /// <summary>
     /// Works out the applications of a build program's options.
     /// </summary>
+    /// <param name="options">The options.</param>
+    /// <param name="settings">The site settings made from the same options.</param>
     /// <exception cref="ArgumentException">No frontend folder is named, both forms are used at
     /// once, a name breaks a rule, a name or a folder is used twice, or more than one
     /// application has no name, or a shared chunk threshold or limit is below 1.</exception>
-    public static IReadOnlyList<ApplicationPlan> Create(PlatformFrontendOptions options)
+    public static IReadOnlyList<ApplicationPlan> Create(PlatformFrontendOptions options, SiteSettings settings)
     {
         var plans = new List<ApplicationPlan>();
         var threshold = RequireAtLeastOne(options.SharedChunkThreshold, "PlatformFrontendOptions.SharedChunkThreshold", nameof(options)) ?? PlatformFrontendOptions.DefaultSharedChunkThreshold;
@@ -107,6 +130,8 @@ internal sealed class ApplicationPlan
                 WasmSplit = options.WasmSplit ?? false,
                 SharedChunkThreshold = threshold,
                 SharedChunkLimit = limit,
+                Sitemap = settings.HasSitemap(null),
+                PreRender = settings.HasPreRender(null),
                 ServeFeatures = options.ServeFeatures.ToArray(),
                 IsOneOfSeveral = false,
             });
@@ -147,6 +172,8 @@ internal sealed class ApplicationPlan
                 WasmSplit = entry.WasmSplit ?? firstSplit,
                 SharedChunkThreshold = RequireAtLeastOne(entry.SharedChunkThreshold, $"SharedChunkThreshold of {Describe(application)} in PlatformFrontendOptions.Applications", nameof(options)) ?? threshold,
                 SharedChunkLimit = RequireAtLeastOne(entry.SharedChunkLimit, $"SharedChunkLimit of {Describe(application)} in PlatformFrontendOptions.Applications", nameof(options)) ?? limit,
+                Sitemap = settings.HasSitemap(entry),
+                PreRender = settings.HasPreRender(entry),
                 ServeFeatures = (entry.ServeFeatures.Count > 0 ? entry.ServeFeatures : options.ServeFeatures).ToArray(),
                 IsOneOfSeveral = options.Applications.Count > 1,
             });

@@ -1,0 +1,5 @@
+[application]
+name = "sample-site"
+
+[web.app]
+title = "The sample site"

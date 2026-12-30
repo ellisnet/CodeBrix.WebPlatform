@@ -56,6 +56,7 @@ public static class CheckRunner
         {
             results.AddRange(PatchCheck.Run(layout));
             results.Add(WebSysPatchCheck.Run(layout));
+            results.AddRange(CratePatchCheck.Run(layout));
         }
 
         if (Wanted("licenses") || Wanted("notices"))

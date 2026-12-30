@@ -20,12 +20,17 @@
     <Project Path="tests/CodeBrix.WebPlatform.Core.Tests/CodeBrix.WebPlatform.Core.Tests.csproj" />
     <Project Path="tests/CodeBrix.WebPlatform.FrontendBuilder.HostTools.Tests/CodeBrix.WebPlatform.FrontendBuilder.HostTools.Tests.csproj" />
     <Project Path="tests/CodeBrix.WebPlatform.FrontendBuilder.Tests/CodeBrix.WebPlatform.FrontendBuilder.Tests.csproj" />
+    <Project Path="tests/CodeBrix.WebPlatform.FrontendBuilder.Tests.SampleSite/CodeBrix.WebPlatform.FrontendBuilder.Tests.SampleSite.csproj" />
     <Project Path="tests/CodeBrix.WebPlatform.LibraryChecker.Tests/CodeBrix.WebPlatform.LibraryChecker.Tests.csproj" />
+    <Project Path="tests/CodeBrix.WebPlatform.PageList.Tests/CodeBrix.WebPlatform.PageList.Tests.csproj" />
+    <Project Path="tests/CodeBrix.WebPlatform.PageList.Tests.SampleBackend/CodeBrix.WebPlatform.PageList.Tests.SampleBackend.csproj" />
+    <Project Path="tests/CodeBrix.WebPlatform.PageList.Tests.SampleData/CodeBrix.WebPlatform.PageList.Tests.SampleData.csproj" />
     <Project Path="tests/CodeBrix.WebPlatform.Tests.FileSourceAddIn/CodeBrix.WebPlatform.Tests.FileSourceAddIn.csproj" />
   </Folder>
   <Project Path="src/CodeBrix.WebPlatform.Backend/CodeBrix.WebPlatform.Backend.csproj" />
   <Project Path="src/CodeBrix.WebPlatform.BackendMapper/CodeBrix.WebPlatform.BackendMapper.csproj" />
   <Project Path="src/CodeBrix.WebPlatform.Core/CodeBrix.WebPlatform.Core.csproj" />
+  <Project Path="src/CodeBrix.WebPlatform.PageList/CodeBrix.WebPlatform.PageList.csproj" />
   <Project Path="libs/CodeBrix.WebPlatform.LibraryChecker/CodeBrix.WebPlatform.LibraryChecker.csproj" />
   <Project Path="src/CodeBrix.WebPlatform.FrontendBuilder/CodeBrix.WebPlatform.FrontendBuilder.csproj" />
   <Project Path="src/CodeBrix.WebPlatform.FrontendBuilder.LinuxArm64/CodeBrix.WebPlatform.FrontendBuilder.LinuxArm64.csproj" />

@@ -56,7 +56,10 @@ This repository produces nine NuGet packages:
 
 and one UNPUBLISHED maintainer tool, libs/CodeBrix.WebPlatform.LibraryChecker
 (the licence and vendoring gate, re-vendoring and the Node-free proof build;
-see THE MAINTAINER TOOL). It is no part of any package.
+see THE MAINTAINER TOOL). It is no part of any package. One more program is
+no package of its own but travels INSIDE one: src/CodeBrix.WebPlatform.PageList,
+which the FrontendBuilder package carries and FrontendBuilder starts (see THE
+PAGES OF THE SITE: THE MECHANISM).
 
 CodeBrix.WebPlatform is a platform for web applications with a .NET backend
 (REST controllers and SignalR hubs) and a Rust frontend compiled to
@@ -77,13 +80,17 @@ from it and the plumbing the Backend package gives it.
                   backend serves (IFileSource, FileSourceFile), the
                   assembly-level line that declares one
                   ([assembly: WireFileSource]) and their registry
-                  (FileSourceRegistry). No dependencies.
+                  (FileSourceRegistry), and the interface of the one class
+                  with which a backend says which pages its site has
+                  (ISitePages). No dependencies.
   Backend         run time, in the backend: the ASP.NET Core plumbing in one
                   services call and one pipeline call (serving the frontend
                   applications from the manifest the build writes, the
                   problem bodies, the unknown-API answer, the request-marker
                   and hub-origin checks, the security headers, the declared
-                  file sources). The only
+                  file sources, prerendered pages and the 404 of an address
+                  that is no page's), and a quiet start for a build that
+                  prerenders pages. The only
                   package with ASP.NET Core code.
   BackendMapper   build-time only: reads a compiled backend's metadata and
                   writes the frontend's Rust client code through
@@ -98,8 +105,8 @@ from it and the plumbing the Backend package gives it.
                   stylesheet by running the packaged Tailwind once), and
                   builds every application (or one) into the backend
                   project's frontend-built/ folder (with the manifest, and
-                  bundle splitting on request) or serves one
-                  with dx. It
+                  on request bundle splitting, robots.txt, a sitemap and
+                  prerendered pages) or serves one with dx. It
                   hands the build program the notices for what the platform
                   compiles into a site.
   <Platform>      build-time only: the prebuilt dx and wasm-bindgen programs
@@ -124,7 +131,9 @@ WorkSite sample has rules of its own; the two sets coexist.)
   - ALMOST NO JAVASCRIPT. Be extremely careful about any JavaScript in a
     platform application. The shared Rust crate and the generated client code
     reach the browser only through the web-sys / js-sys bindings: no .js
-    files, no `eval`, no inline scripts, no wasm-bindgen snippets.
+    files, no `eval`, no inline scripts, no wasm-bindgen snippets. (The block
+    of answers in a prerendered page is a <script type="application/json">
+    element: data, which no browser runs.)
   - CORE IS A PLAIN .NET 10 LIBRARY with no ASP.NET Core dependence and no
     NuGet dependencies. It is deployed inside every backend, so it stays
     small. ASP.NET Core plumbing does not go into Core: it goes into the
@@ -137,6 +146,14 @@ WorkSite sample has rules of its own; the two sets coexist.)
     the backend's code names none.
   - BACKENDMAPPER NEVER SHIPS with an application and never runs the backend.
     It reads metadata only (System.Reflection.MetadataLoadContext).
+  - THE BUILD NEVER LOADS THE BACKEND INTO ITS OWN PROCESS. A build runs a
+    backend's page class (ISitePages) in the page-list program: a process of
+    its own, on the backend's runtime and with the backend's assemblies. That
+    program has NO reference to any library, ours included: what it brought
+    would take the place of the backend's version. And a release build that
+    prerenders pages starts the backend itself, as the program it is, for as
+    long as the pages are drawn. It never outlives the build, and no other
+    machine can reach it.
   - FRONTENDBUILDER NEVER SHIPS with an application either, and knows
     nothing about any one application: no application's names, paths or
     constants. What differs between applications is an option. It installs
@@ -187,10 +204,29 @@ REPOSITORY LAYOUT
       Problems/                              ApiProblem, ApiProblemCodes
       Applications/                          FrontendApplication,
                                              FrontendApplicationSet,
+                                             FrontendAddressMatch,
                                              FrontendManifest (the names
                                              only), BuiltFrontend (the
                                              frontend-built folder's name)
       Crates/                                CrateBundle, CrateBundles
+      Routes/                                FrontendRouteTable (a frontend
+                                             application's routes with their
+                                             markings worked out, and THE ONE
+                                             implementation of which route an
+                                             address leads to), FrontendRoute
+                                             and what they are made of
+      PreRendering/                          PreRenderedPages (THE ONE
+                                             implementation of where a
+                                             prerendered page's document is
+                                             in frontend-built/, and of the
+                                             list of them), PreRenderingStart
+                                             (what the build and a backend it
+                                             starts say to each other)
+      Pages/                                 ISitePages and SitePage (a
+                                             backend's class that lists the
+                                             site's pages), SitePageAddress
+                                             (THE ONE way a page's address is
+                                             written)
       FileSources/                           IFileSource, FileSourceFile,
                                              RegisteredFileSource,
                                              FileSourceRegistry (FromAssembly
@@ -202,6 +238,7 @@ REPOSITORY LAYOUT
                                              UsePlatformBackend,
                                              PlatformBackendOptions,
                                              PlatformBackendPaths,
+                                             PlatformBackendStart,
                                              FrontendFilePrecedence
       Applications/                          FrontendManifestReader (strict;
                                              TOML through CodeBrix.TomlParse),
@@ -215,15 +252,22 @@ REPOSITORY LAYOUT
                                              (FrontendServing), the
                                              built-site file provider that
                                              hides the manifest, its
-                                             .gitignore and the compressed
+                                             .gitignore, the prerendered
+                                             pages and the compressed
                                              copies
                                              (ManifestHidingFileProvider),
+                                             what a route table says of an
+                                             address (ApplicationPages), a
+                                             provider without unreadable
+                                             files (ReadableFileProvider),
                                              the provider that combines it
                                              with wwwroot/ by precedence
                                              (FrontendFileProvider), a
                                              wwwroot/ created after start-up
                                              (LateWebRootFileProvider), the
                                              offline file (OfflineMiddleware),
+                                             a start for prerendering
+                                             (PreRenderingRun),
                                              a request the server refuses
                                              while it is read, answered
                                              with the standard body
@@ -321,6 +365,60 @@ REPOSITORY LAYOUT
                                              (a crate whose content changed
                                              under the same version compiled
                                              again)
+      Routes/                                internal: the route table of a
+                                             compiled frontend, read from
+                                             cargo's output and taken out of
+                                             the files that ship
+                                             (CompiledRouteTable,
+                                             SiteMapSection,
+                                             WasmCustomSections), and those an
+                                             earlier build recorded in the
+                                             manifest (RecordedRouteTables);
+                                             see THE ROUTE TABLE: THE
+                                             MECHANISM
+      Settings/                              internal: RobotsTxt, Sitemap,
+                                             BaseUrl and PreRender worked out
+                                             in one place from the options
+                                             and the build program's project
+                                             file (SiteSettings,
+                                             ProjectFileSettings), the rule
+                                             for the address (SiteAddress),
+                                             and what a build may act on,
+                                             nothing in Debug (SiteFeatures:
+                                             every build step asks this)
+      Pages/                                 internal: the list of the site's
+                                             pages that the sitemap and
+                                             prerendering are made from
+                                             (SitePageList, FrontendPage,
+                                             SitePageListBuilder with the
+                                             report), and asking the backend
+                                             for them (BackendPages,
+                                             PageListProgram, PageListAnswer);
+                                             see THE PAGES OF THE SITE: THE
+                                             MECHANISM
+      SiteFiles/                             internal: robots.txt and the
+                                             sitemap in frontend-built/
+                                             (SiteFilesStep, the build step;
+                                             RobotsRules, SitemapWriter,
+                                             SiteFileNames); see ROBOTS.TXT
+                                             AND THE SITEMAP: THE MECHANISM.
+                                             What a build program is told of
+                                             them (FrontendSiteFiles,
+                                             FrontendSitemapFile) is at the
+                                             top
+      PreRendering/                          internal: prerendering
+                                             (PreRenderStep, the build step;
+                                             NativeFrontend, the frontend
+                                             compiled for this machine;
+                                             PreRenderBackend, the backend
+                                             started for the pages' data;
+                                             PageRenderer, one page;
+                                             PreRenderReport); see THE
+                                             PRERENDERED PAGES: THE
+                                             MECHANISM. What a build program
+                                             is told (FrontendPreRenderingResult,
+                                             FrontendSkippedPage,
+                                             FrontendSkipReason) is at the top
       Sizes/                                 FrontendSizeReport, WasmFileSize,
                                              WasmFileKind, WasmCrateSize;
                                              internal WasmModuleReader (the
@@ -340,16 +438,27 @@ REPOSITORY LAYOUT
                                              links resolved), WorkFolders
                                              (temporary folders, and those a
                                              stopped run left)
-      buildTransitive/                       copies frontend-crates/ into a
-                                             consuming build's output
+      buildTransitive/                       copies frontend-crates/ and
+                                             frontend-page-list/ into a
+                                             consuming build's output, and
+                                             compiles the project-file
+                                             settings into it
       Rust/codebrix-webplatform/             the shared Rust crate's source
         Cargo.toml, src/                       embedded in the assembly
         types/                                 its browser-free types crate
                                                (codebrix-webplatform-types:
-                                               the calendar date and the
-                                               shared timeline - the clock
-                                               and sound provider traits and
-                                               their registry; serde only),
+                                               the calendar date, the shared
+                                               timeline - the clock and sound
+                                               provider traits and their
+                                               registry - and the wait for
+                                               the attach of a prerendered
+                                               page; serde only), embedded
+                                               with it
+        macros/                                its derive macros
+                                               (codebrix-webplatform-macros:
+                                               the Sitemap derive), a crate
+                                               of its own because Rust allows
+                                               them in no other kind,
                                                embedded with it
         Cargo.lock, .cargo/, target/           NOT embedded: for `cargo test`
                                                in this repository only
@@ -360,14 +469,26 @@ REPOSITORY LAYOUT
                                              starting lock file). Never built.
       Rust/vendor/                           THE PLATFORM'S CRATES, written by
                                              `cargo vendor` from the crate set;
-                                             never edited by hand (web-sys is
-                                             patched BY RULE by the maintainer
-                                             tool; see THE ONE PATCHED
-                                             PLATFORM CRATE: web-sys). Packed
+                                             never edited by hand (the
+                                             maintainer tool makes the patched
+                                             ones; see PATCHES). Packed
                                              as one archive (see BUILDING)
       Rust/vendoring/<library>/              UPGRADE-README.txt for the crates
-                                             chosen by name (dioxus, reqwest,
-                                             serde, web-sys)
+                                             chosen by name
+      Rust/vendoring/<crate>/                for a crate that carries, or is
+                                             set up for, hand-written patches
+                                             (dioxus-core, dioxus-web,
+                                             wasm-splitter), also
+                                             its pristine crates.io archive and
+                                             .sha256, the numbered patches,
+                                             PATCH-NOTES.txt and, when the
+                                             archive has no licence text,
+                                             LICENSE-APACHE (see PLATFORM
+                                             CRATES PATCHED BY HAND)
+      Rust/vendoring/PATCHED-CRATES.txt      GENERATED: the names of the
+                                             platform's modified crates
+                                             (embedded in the assembly:
+                                             PlatformCrates.PatchedCrateNames)
       Rust/vendoring/web-sys/                also web-sys's pristine crates.io
                                              archive and its .sha256,
                                              PATCH-NOTES.txt, and the two
@@ -383,6 +504,17 @@ REPOSITORY LAYOUT
                                              THIRD-PARTY-NOTICES-PlatformCrates
                                              .txt (GENERATED; packed)
 
+    src/CodeBrix.WebPlatform.PageList/       NOT packable: the page-list
+                                             program, which travels inside the
+                                             FrontendBuilder package. Finds and
+                                             runs a backend's page classes
+                                             (BackendAssembly,
+                                             SitePagesClasses, PageLister) and
+                                             writes their pages into a file
+                                             (PageListWriter; PageListFormat
+                                             is compiled into FrontendBuilder
+                                             too)
+
     src/CodeBrix.WebPlatform.FrontendBuilder.<Platform>/  packable (x5)
       HostTools.cs                           names the programs and folder
       buildTransitive/                       copies frontend-tools/<rid>/ into
@@ -391,12 +523,16 @@ REPOSITORY LAYOUT
     libs/CodeBrix.WebPlatform.LibraryChecker/  NOT packable: the maintainer
                                              tool (see THE MAINTAINER TOOL)
       Checks/, Patching/                     the gate
+      PatchedCrates/                         the crates patched by hand: their
+                                             record folders, making a crate
+                                             from archive and patches, the
+                                             change notice, the generated list
       WebSys/                                the web-sys release rule: the
                                              reader of web-sys's generated
                                              source, the js-sys method table,
                                              the rule and the patch
-      Maintenance/                           vendor, vendor-tools,
-                                             patch-web-sys, proof
+      Maintenance/                           revendor, revendor-tools,
+                                             patch-web-sys, patch-crates, proof
 
     tests/CodeBrix.WebPlatform.Core.Tests/
     tests/CodeBrix.WebPlatform.Backend.Tests/
@@ -404,12 +540,27 @@ REPOSITORY LAYOUT
     tests/CodeBrix.WebPlatform.FrontendBuilder.Tests/
     tests/CodeBrix.WebPlatform.FrontendBuilder.HostTools.Tests/
     tests/CodeBrix.WebPlatform.LibraryChecker.Tests/
+    tests/CodeBrix.WebPlatform.PageList.Tests/
     tests/CodeBrix.WebPlatform.BackendMapper.Tests.SampleBackend/
     tests/CodeBrix.WebPlatform.BackendMapper.Tests.BrokenBackend/
                                              two backends the mapper tests
                                              read (FrontendBuilder.Tests
                                              materializes from SampleBackend
-                                             too); see EXTRAS-README.txt
+                                             too, and asks it, which has no
+                                             page class, for its pages); see
+                                             EXTRAS-README.txt
+    tests/CodeBrix.WebPlatform.PageList.Tests.SampleBackend/
+    tests/CodeBrix.WebPlatform.PageList.Tests.SampleData/
+                                             a backend PROGRAM with a page
+                                             class, and its data library with
+                                             another: what FrontendBuilder's
+                                             tests start the page-list program
+                                             against
+    tests/CodeBrix.WebPlatform.FrontendBuilder.Tests.SampleSite/
+                                             a small whole site to prerender: a
+                                             backend that FrontendBuilder's
+                                             tests really start, and its
+                                             frontend's source (frontend/)
     tests/CodeBrix.WebPlatform.Backend.Tests.SampleBackend/
                                              the backend the Backend tests
                                              start in a test server
@@ -465,7 +616,8 @@ REPOSITORY LAYOUT
                                              nothing third-party of its own)
 
     CodeBrix.WebPlatform.slnx                the solution: the packable
-                                             projects, the maintainer tool,
+                                             projects, the page-list program,
+                                             the maintainer tool,
                                              and in its Tests folder the test
                                              projects and the fixture
                                              backends; its Solution Items
@@ -607,7 +759,7 @@ carries an XML doc comment; fix CS1591 by writing the comment, never with
 
 THE EMBEDDED RUST CRATE. The FrontendBuilder project embeds every file under
 Rust/codebrix-webplatform except target/, Cargo.lock and .cargo/ (and
-types/target/ and types/Cargo.lock), as resources
+the same two of types/ and macros/), as resources
 named "CodeBrix.WebPlatform.FrontendBuilder.Rust/<path inside the crate>".
 Building FrontendBuilder does NOT compile the Rust; it only packs the source.
 A new file in the crate is picked up by the glob. SharedRustCrateTests checks
@@ -631,10 +783,29 @@ PreserveNewest, which would keep the newer archive of a later package when a
 program moves to an OLDER version (back from an unpublished build), so that
 the program would name one version and carry another. IfDifferent compares
 size and time and the copy keeps the file's time, so a build with nothing
-changed copies nothing. PlatformCrates looks for
+changed copies nothing. The same targets file compiles the project-file
+settings (WebPlatformRobotsTxt, WebPlatformSitemap, WebPlatformBaseUrl,
+WebPlatformPreRender) into the build program as assembly metadata, where
+ProjectFileSettings reads them from the entry assembly; the property names are
+a contract between the two, and Packaging/ProjectFileSettingsTests.cs compiles
+and runs a small build program to prove it. PlatformCrates looks for
 <application base folder>/frontend-crates/platform-crates.zip: that folder
 name is a contract. Rust/vendor is in DefaultItemExcludes, so its files are
 never project items.
+
+THE PAGE-LIST PROGRAM travels the same two ways, as one file: packed under
+tools/frontend-page-list/, copied beside the build program as
+frontend-page-list/CodeBrix.WebPlatform.PageList.dll (that name is a contract
+with Pages/PageListProgram.cs). FrontendBuilder's project builds the
+program's project (a project reference that is no reference of the assembly
+and no dependency of the package) and _StagePageListProgram copies the file
+into obj/frontend-page-list/<configuration>/, where the None item takes it.
+The program's own .runtimeconfig.json and .deps.json are not needed: it runs
+with the backend's.
+
+`dotnet pack` DOES NOT BUILD these projects (GeneratePackageOnBuild): it packs
+what the last build of that configuration left. Build first, or take the
+package the build itself makes.
 
 THE HOST-TOOLS PACKAGES pack native_libraries/<rid>/ (the *.provenance.txt
 files excepted) under tools/frontend-tools/<rid>/ and copy it to
@@ -686,7 +857,8 @@ reports zero tests, run a test assembly directly and read its counts:
 
 The test projects are xUnit v3 with SilverAssertions. No coverage collector is
 referenced. No network, database or container is needed. A few FrontendBuilder
-tests run programs of the machine (`dotnet msbuild`, and the prerequisite
+tests run programs of the machine (`dotnet msbuild` and `dotnet build` of a
+small program without package references, and the prerequisite
 probes: rustc, wasm-opt); they assert what is true on any machine. The
 FrontendBuilder tests reference the Styling package of the machine they are
 BUILT on (NETCoreSdkRuntimeIdentifier), so its packaged Tailwind is in their
@@ -727,7 +899,19 @@ splitting (three lazy_loader! pieces and two lazy components that share
 code in two sets) three times - with SharedChunkThreshold = 1 twice (it
 must make several shared chunks, report them, give the same files byte for
 byte, and name the piece files after their pieces) and with
-SharedChunkLimit = 1 (exactly one chunk). It runs only with
+SharedChunkLimit = 1 (exactly one chunk); and a small frontend whose route
+enum derives Sitemap with every kind of marking, a redirect, a catch-all and
+a child router from a path crate, in RELEASE, once as it is and once as one of
+two applications with bundle splitting, and in Debug: the route table read
+from cargo's output, what the manifest records, no table in any shipped
+.wasm file, the list of the site's pages with those the page-list sample
+backend returns, and robots.txt and the sitemap, which the debug build
+removes again; and a frontend whose route enum lacks the derive while RobotsTxt
+is on, which must stop the build; and the sample site
+(FrontendBuilder.Tests.SampleSite), in Release with prerendering, twice, and
+then in Debug: its backend really started for the pages and gone afterwards,
+the documents, the list and the report, no second compile, the documents served
+by the same backend in an ordinary start, and their removal. It runs only with
 CODEBRIX_WEBPLATFORM_DX_BUILD_TESTS=1 (otherwise its tests are skipped with
 the reason):
 
@@ -802,7 +986,10 @@ Internal/LateWebRootFileProviderTests.cs, stands in for ASP.NET Core's
 null web-root provider until the folder exists), Cache-Control and the
 content types
 (CacheControlAndContentTypeTests.cs) and the offline file (OfflineTests.cs);
-Internal/HashedFileNamesTests.cs dx's hashed names;
+Serving/PreRenderedPagesTests.cs and Serving/NotFoundStatusTests.cs the
+prerendered pages and the 404 of applications with route tables
+(Helpers/SampleRoutes.cs), and PageAddressesOnKestrelTests.cs percent-encoded
+addresses on a real Kestrel; Internal/HashedFileNamesTests.cs dx's hashed names;
 Internal/HubOriginMiddlewareTests.cs and Plumbing/AdditionalHubOriginsTests.cs
 the hub Origin check with its extra origins; Plumbing/QueryBindingTests.cs
 how ASP.NET Core binds an empty query value (as null);
@@ -1053,7 +1240,9 @@ consumer view in AGENT-README.txt, THE PLATFORM'S CRATES)
   A VENDOR FOLDER WRITTEN AFRESH (none before: a frontend of the earlier
   CrateMode.ApplicationAddsCrates, which compiled crates.io's web-sys, or one
   whose platform/vendor was deleted) has no earlier checksums to compare, so
-  the platform's patched crates (PlatformCrates.PatchedCrateNames: web-sys)
+  the platform's modified crates (PlatformCrates.PatchedCrateNames: web-sys
+  and every crate with a patch of ours; the list is embedded from the
+  generated Rust/vendoring/PATCHED-CRATES.txt)
   are forgotten in target/ then as well (CompiledCrates).
   THE TESTS: Crates/ApplicationAddsCratesTests.cs (offline, tiny crates;
   the patched web-sys compiled again after a fresh vendor folder; a
@@ -1075,11 +1264,15 @@ THE SHARED CRATE'S RUST TESTS
     cd src/CodeBrix.WebPlatform.FrontendBuilder/Rust/codebrix-webplatform
     cargo test --offline
     cargo test --offline -p codebrix-webplatform-types
+    cargo test --offline -p codebrix-webplatform-macros
     cargo check --offline --target wasm32-unknown-unknown
+    cargo check --offline --target wasm32-unknown-unknown --features prerender
 
-(The types crate in types/ is a path dependency, not a workspace member, so a
-plain `cargo test` does not run its tests; it has no dev-dependencies, which
-`-p` needs, and the date's JSON test lives in the shared crate.)
+(The types crate in types/ and the macro crate in macros/ are path
+dependencies, not workspace members, so a plain `cargo test` does not run
+their tests; they have no dev-dependencies, which `-p` needs, so the date's
+JSON test and the tests of the Sitemap derive on real route enums live in the
+shared crate, whose own dev-dependency on the router never reaches a frontend.)
 
 The native `cargo test` runs the SignalR client against its fake hub (the
 same connection logic as in the browser, with a virtual clock) and creates
@@ -1090,8 +1283,20 @@ api/client.rs (test builds only: send_once takes the next queued answer, a
 status, headers and a body in pieces, and records the request's Range header
 and cache mode), so everything after the transport - the refresh-and-retry
 rule, errors settled before a stream, the 206 / Content-Range rules and the
-pieces - runs as in the browser. The types crate's tests cover the
-timeline's registry (`-p codebrix-webplatform-types`). The wasm32 check is
+pieces - runs as in the browser. What a prerendered page needs
+(src/prerender) is tested without its cargo feature too, because outside a
+browser the module is always compiled: src/prerender/tests.rs begins and ends
+an attach by hand, draws pages and writes them as HTML (the dev-dependency on
+dioxus-ssr), and calls a lazily loaded piece as it is called outside a
+browser, which fences wasm-splitter's patch 0001; the check with the feature
+on is the only build here of src/prerender/start.rs, page_text.rs and
+pictures.rs. THE RENDERER (src/prerender/renderer) is tested as the frontend
+build runs it: renderer/tests.rs starts the test program again for each page,
+with an order in its arguments, and has a small HTTP backend answer it; every
+reason for which a page is not published is provoked there once
+(renderer/tests/application.rs is the application). The types
+crate's tests cover the timeline's registry and the wait for the attach
+(`-p codebrix-webplatform-types`). The wasm32 check is
 the only build of the browser transport (signalr/web.rs, and reqwest's fetch
 body stream behind ByteStream) here; the SignalR side is exercised for real
 by the WorkSite sample in a browser, the file functions by the by-hand
@@ -1102,6 +1307,661 @@ dependencies come from the platform's crates: the .cargo folder beside the
 crate points cargo at ../vendor, so nothing is downloaded. The crate may
 depend only on the platform's crates: the check `LibraryChecker vendor`
 fails when its own Cargo.lock names anything else.
+
+
+SEARCH ENGINES AND PRERENDERED PAGES: FROM END TO END
+====================================================
+(consumer view: AGENT-README.txt, ROBOTS.TXT AND THE SITEMAP and PRERENDERED
+PAGES)
+
+Three features of a release build - a generated robots.txt, generated sitemap
+files, prerendered pages - share their settings, the route table and the list
+of pages. This section is the order in which a build runs through them and what
+holds them together; the sections after it are the parts.
+
+  WORDS. A PRERENDERED page is one the build has drawn. Its DOCUMENT is the
+  HTML file. The application is ATTACHED to it in the browser; when the page
+  does not suit it, it draws its page AFRESH IN PLACE. The ROUTE TABLE is one
+  application's routes with their markings. The PAGE CLASS is the backend's
+  ISitePages class, and THE PAGES OF THE SITE the list made from both. Messages,
+  comments and documents use these words and no others.
+
+  THE ORDER OF A RELEASE BUILD (PlatformFrontend.BuildAsync)
+   1. THE SETTINGS are resolved when PlatformFrontend is created
+      (Settings/SiteSettings) and checked before anything starts
+      (CheckSiteSettings).
+   2. THE PAGE CLASS is asked: the backend is built and the page-list program
+      started (AskForSitePagesAsync, Pages/).
+   3. dx builds each application; a prerendered one gets the shared crate's
+      cargo feature `prerender`.
+   4. THE ROUTE TABLE is read from cargo's output and taken out of the files
+      that ship (Routes/).
+   5. THE PAGES OF THE SITE are worked out (Pages/SitePageListBuilder).
+   6. ROBOTS.TXT AND THE SITEMAP are prepared (SiteFilesStep.Prepare).
+   7. THE PAGES ARE DRAWN (PreRenderStep.PrepareAsync): the second compile, the
+      backend started and stopped, one process for each page.
+      -- everything that can stop a build has happened; from here on it writes
+   8. frontend-built/ is filled (BuiltFrontendWriter, with the route tables in
+      the manifest), the applications' files are compressed, and the documents,
+      then robots.txt and the sitemap are written.
+  At run time THE BACKEND reads the route tables from the manifest and sends the
+  documents and the 404 (THE BACKEND'S PART), and in the browser THE
+  APPLICATION IS ATTACHED (THE ATTACH).
+
+  THE SETTINGS (Settings/). SiteSettings is the one place that works RobotsTxt,
+  Sitemap, BaseUrl and PreRender out of the C# options and the build program's
+  project file; it never throws, but keeps the problems (a release build stops
+  on them, all at once) and the notes (values that differ or are ignored, said
+  once for each PlatformFrontend). SiteAddress is BaseUrl's rule; a value with
+  an "@" is never repeated in a message. ProjectFileSettings reads the four
+  properties from the entry assembly, where the package's targets file has put
+  them as assembly metadata. A BUILD STEP ASKS PlatformFrontend.SiteFeaturesFor
+  AND NOTHING ELSE: SiteFeatures knows the configuration, and everything is off
+  in a debug build. With every feature off a build passes dx the same arguments,
+  writes the same files and says the same as if the features did not exist; keep
+  it so.
+
+  THE FORMATS THAT ARE CONTRACTS. Each has one writer and one reader, which can
+  come from different releases (an old copy beside a build program, a frontend
+  that was not materialized again, a browser with a cached application). Raise
+  the number with every change; none is ever read "as far as it goes".
+
+    format                      written by                 read by; its number
+    the route-table section     macros/src/table.rs        Routes/SiteMapSection.cs
+                                                           (FORMAT, Format)
+    the page class's answer     PageListWriter             Pages/PageListAnswer.cs
+                                                           (PageListFormat)
+    the block of answers in a   prerender/renderer/        prerender/block.rs, in
+      document                    block_writer.rs            the browser and in the
+                                                           proof (FORMAT)
+    a page's report             prerender/renderer/        PreRendering/
+                                  report.rs                  PageOutcome.cs
+    the route tables in the     FrontendManifestWriter     FrontendManifestReader
+      manifest                                               (additional keys of
+                                                           the manifest's format)
+  Contracts without a number: the names in Core's PreRenderedPages (the folder,
+  the documents' names, pages.txt, which PlayTest's readers and developers'
+  tests open) and PreRenderingStart; the renderer's arguments and exit codes
+  (the module comment of prerender/renderer/mod.rs); the comment SiteFileNames
+  .Mark, by which a build knows its own site files.
+
+  WHAT IS REPEATED IN ANOTHER REPOSITORY and must not be changed alone; no build
+  notices a difference:
+    - CodeBrix.WebPlatform.PlayTest, Prerendering/AttachSignals.cs: the
+      attribute `data-attach` on the root element, there until the application
+      is bound (no other element of a page may carry it); and the beginnings of
+      THREE CONSOLE TEXTS, whose rest PlayTest shows as the reason:
+        - the WARNING "The page was drawn afresh in place, not attached to as it
+          arrived:", written before the attribute goes;
+        - the WARNING "The application is not attached to this page yet:",
+          written once when an application still waits at the limit (THE ATTACH,
+          THE LIMITS). It is no end: the attribute stays, and the attach may
+          still come. A page that waits longer than PlayTest does is reported as
+          not attached in time, with this text's reason;
+        - the ERROR "The application could not be attached to this page", after
+          which the attribute stays for good.
+      The texts are in dioxus-web's patches (src/attach/start.rs). PlayTest's
+      limit for one page (PrerenderCheckOptions.DefaultTimeout) is longer than
+      the attach's own limits (src/attach/settle.rs), so that the application has
+      said its reason before PlayTest gives a page up: raising those means
+      raising that one.
+    - every crate of the platform's family that names codebrix-webplatform-types
+      names it at an EXACT version. When types/ gains or changes something
+      public its version rises, and each of those crates needs the new pin (see
+      CODING CONVENTIONS).
+    - the add-in packages that carry a patched platform crate carry THIS copy,
+      byte for byte (PLATFORM CRATES PATCHED BY HAND, ADD-INS).
+
+  WHAT IS TESTED WHERE. Each part's tests are named in its section; none of the
+  ordinary ones needs a browser, a network or dx. The opt-in dx build class
+  (TESTING) runs the whole order on real frontends, with the sample site for the
+  prerendered pages. BY HAND, because nothing here can see it: a release build
+  of a site opened in a browser, the console read, on every kind of page the
+  change touches - or the same by PlayTest's PrerenderCheck on the list the
+  build writes. Do that after every change to src/prerender, to the patches of
+  dioxus-web or wasm-splitter, and after every Dioxus upgrade.
+
+
+THE ROUTE TABLE: THE MECHANISM
+==============================
+(consumer view: AGENT-README.txt, ROBOTS.TXT AND THE SITEMAP, THE DERIVE AND THE
+MARKINGS)
+
+What the frontend build and the backend know about a frontend application's
+routes, for the settings that need it: RobotsTxt, Sitemap and PreRender. A
+route enum takes part by deriving codebrix_webplatform::Sitemap beside
+Routable; its markings are the #[sitemap(..)] and #[pre_render(..)]
+attributes. With those settings off no build records a table.
+
+  THE DERIVE (Rust/codebrix-webplatform/macros). It reads the enum the way
+    dioxus-router-macro does (route_enum.rs: nests, redirects, child routers;
+    segments.rs), checks the markings (markings.rs; every message names the
+    route and what to write), and writes the table (table.rs, which holds THE
+    FORMAT): the router's own Routable::SITE_MAP, flattened by const
+    functions, and beside it every endpoint with its own marking, IN THE ORDER
+    IN WHICH THE ROUTER TRIES THEM. matching_order.rs works that order out by
+    building the router's parse tree again, so that "the first route of the
+    table that takes the address" is the page the router shows. Redirects are
+    in the table although the router's site map leaves them out: their
+    addresses are answered.
+  A CHILD ROUTER's enum derives Sitemap too (the trait's on_unimplemented
+    message says so when it does not); the parent's table holds the child's
+    whole table where the child stands.
+  THE SECTION. Every enum's table is a static in the custom section
+    codebrix_site_map, on wasm32 only. It must NOT be #[used]: the compiler
+    then writes the bytes into the program's data as well, and those ship.
+    A split bundle loses the section in dx; any other keeps it, so BuildAsync
+    takes it out of every .wasm of dx's output, in every configuration and
+    whatever the features (CompiledRouteTable.RemoveFromSite).
+  THE READER (Routes/SiteMapSection.cs) reads it from cargo's own output,
+    target/wasm32-unknown-unknown/wasm-release/<package>.wasm (the profile is
+    dx's; GetPath). It joins the child routers' routes to their addresses,
+    refuses another format, compares the endpoints with the router's own
+    site map, and reports every mistake in the markings at once.
+  WHICH MISTAKE IS REPORTED WHERE. The compiler reports what the enum alone
+    shows: a malformed or unknown marking, one in the wrong place,
+    contradicting ones, an area no route is in. The build reports what only
+    the whole table shows: an include outside every signed-in area (a child
+    router's area may be its parent's), an area below a child router's address
+    that none of its routes is in, two routes with the same addresses and
+    different markings, two enums that do not belong together.
+  THE MODEL (Core, Routes/). FrontendRouteTable resolves the markings (listed
+    or not, the robots.txt rule, prerendered or not) and matches addresses; the
+    build and the backend both use it and nothing else does either.
+    FrontendApplicationSet carries the tables by application and finds the
+    application of an address of the site (Match).
+  WHEN. PlatformFrontend.NeedsRouteTable is the one place that decides whether
+    a build reads and records an application's table: Release only, and only
+    when a setting that needs it is on for the application - Sitemap or
+    PreRender - or RobotsTxt, which needs every application's (the site has
+    one robots.txt). RouteTableFeatures holds that answer
+    (SiteFeatures.NeedingRouteTable); tests may set another. A frontend that
+    then holds no table lacks the derive, and the build stops
+    (RequireRouteTable).
+  THE MANIFEST holds the table as it was declared ([[application.route]] and
+    two lists of areas, FrontendManifest has the names); without tables the
+    file is the same as if there were none. A build of one application keeps
+    the others' tables (KeepRecordedRouteTables, RecordedRouteTables). The
+    backend reads them (FrontendManifestReader, strict); what it does with them
+    is in THE BACKEND'S PART: PRERENDERED PAGES AND THE 404.
+
+THE TESTS. macros/src/tests.rs (every marking, every mistake with its
+message); src/sitemap/tests.rs in the shared crate (real route enums: the
+table against the router's own site map, and for many addresses the table's
+first match against the router's answer; and the bytes of one table, the same
+text as in SiteMapSectionTests.cs, so that writer and reader cannot part
+unnoticed); Core.Tests/Routes; FrontendBuilder.Tests/Routes and
+PlatformFrontendRouteTableTests.cs; the manifest reader's, writer's and
+round-trip tests; and the opt-in dx build class (TESTING).
+
+A NEW FORMAT: raise FORMAT in table.rs and Format in SiteMapSection.cs
+together, and renew the two texts of bytes.
+
+
+THE PAGES OF THE SITE: THE MECHANISM
+====================================
+(consumer view: AGENT-README.txt, ROBOTS.TXT AND THE SITEMAP, THE PAGE CLASS)
+
+The one list the sitemap and prerendering are made from
+(PlatformFrontend.SitePages, a SitePageList). The pages of routes without a
+dynamic segment come from the route tables; those of the others from ONE class
+of the backend that implements Core's ISitePages.
+
+  WHEN. In a release build with Sitemap or PreRender on for any application
+    (SiteFeatures), once a build, also when it builds only another
+    application, because the sitemap is the whole site's.
+  WHICH BACKEND. The build never uses a backend that is older than its source
+    without a word: one named by BackendProjectPath is built first, every time
+    (an incremental build), also when MaterializeAsync has just done it; one
+    named by its assembly alone is taken as it is, and the build says when it
+    was built. This happens BEFORE dx, so that a class that fails does not
+    cost the minutes of a dx build; the matching comes after dx, when the
+    route tables are there.
+  THE PROGRAM is started as
+        dotnet exec --runtimeconfig <backend>.runtimeconfig.json
+            --depsfile <backend>.deps.json CodeBrix.WebPlatform.PageList.dll
+            <backend>.dll <answer file>
+    BOTH files are the backend's. With its --depsfile the .NET host takes the
+    assemblies from the backend's folder and settles their versions exactly as
+    for the running backend. That is not a detail: a backend whose packages
+    bring a newer version of an assembly that .NET has itself
+    (System.Text.Json of the next .NET, for one) cannot be loaded without it,
+    and an AssemblyLoadContext of our own gives two copies of such an
+    assembly's types. It also makes a self-contained backend work, on the
+    runtime in its own folder. Everything is loaded into the default load
+    context; AppContext.BaseDirectory and Assembly.GetEntryAssembly() are set
+    to the backend's (BackendAssembly).
+  THE CLASSES. Every class of the backend, and of the assemblies it uses that
+    are not a part of .NET, that implements the interface: public or not, not
+    abstract, without type parameters. Several are all asked, the backend's
+    own first. A missing constructor, an exception or null is a
+    PageListException, whose message is the build's; only the developer's own
+    part of a stack trace is shown.
+  THE ANSWER is a binary file (PageListFormat) in a temporary folder, not the
+    console, which belongs to the backend's code, and not a command line. A
+    last record says that it is complete: a class that ends the process, or a
+    host that cannot start, is noticed. The file is read page by page, twice:
+    through (PageListAnswer.Open), and for the matching.
+  MATCHING (SitePageListBuilder). Every address is first written the one way
+    (Core's SitePageAddress), then matched by Core
+    (FrontendApplicationSet.Match); what the match says about listing and
+    prerendering is taken as it is. NOTHING HERE STOPS A BUILD: addresses that
+    are no page's are counted by reason, with a few examples of each
+    (AddressExamples), so a report is as short for fifty thousand addresses as
+    for five. An address of a route without a dynamic segment only gives that
+    page its date.
+  WHAT THE LATER STEPS READ: SitePages.PagesToList(plan) and
+    SitePages.PagesToPreRender(plan), and Knows(plan), which is false for an
+    application whose route table is not known to a build of another one.
+
+THE TESTS. PageList.Tests (finding and running classes, in the test process);
+Core.Tests/Pages; in FrontendBuilder.Tests Pages/BackendPagesTests.cs (the real
+program against two built sample backends: every way in which a class can go
+wrong, what it writes to the console, dates, the time limit),
+Pages/SitePageListBuilderTests.cs (matching and every line of the report,
+without a process), PlatformFrontendSitePagesTests.cs (which backend is asked,
+and that it is built first), and the opt-in dx build class. The other runtimes
+- a self-contained backend, one for a newer .NET, one with a newer version of
+an assembly .NET has - are proved by hand when the start changes: they need
+packages this repository does not use.
+
+A CHANGE TO PageListFormat: raise its Version. The builder and the program
+always travel together, but a build program's output folder can hold an old
+copy.
+
+
+ROBOTS.TXT AND THE SITEMAP: THE MECHANISM
+=========================================
+(consumer view: AGENT-README.txt, ROBOTS.TXT AND THE SITEMAP)
+
+The files of the whole site at the top of frontend-built/: robots.txt
+(PlatformFrontendOptions.RobotsTxt), sitemap.xml and the files it names
+(Sitemap). The backend serves them like any built file and knows nothing of
+them; that a file of the same name in wwwroot/ loses against them is said by
+its ordinary start-up warning.
+
+  THE STEP (SiteFiles/SiteFilesStep) runs in EVERY build. Prepare comes before
+    BuiltFrontendWriter touches the folder: it works everything out and stops
+    the build for every reason there is, so that a site is never left half
+    changed. Write comes after the applications are in their places and
+    compressed: it writes, removes and compresses. In a debug build every
+    feature is off (SiteFeatures.None), so the same code writes nothing and
+    removes what a release build left.
+  A BUILD OF ONE APPLICATION rewrites the files from every application's
+    route table (the manifest's for the others) and from the pages of the
+    whole site. Only an application whose routes are NOT known then keeps its
+    sitemap files as they are, and the index names them again; a build of the
+    root application, which clears the folder's top, is told to leave them
+    (KeptFiles).
+  WHOSE A FILE IS. By its name AND by the comment SiteFileNames.Mark in its
+    first lines; only such files are ever removed. The name alone would not
+    do: with a feature off, a robots.txt there may be the root application's
+    own (dx copies its public folder) or one WriteBuiltFile wrote, and a build
+    of another application cannot see which. With the feature on, any other
+    robots.txt or sitemap*.xml stops the build. Do not change the text of the
+    mark: files of an earlier version would then be taken for foreign ones.
+  THE NAMES. sitemap-<application>.xml, further parts -2, -3; the root
+    application's are "app", which is no other application's name. "sales"
+    never uses a number that makes the name of a registered application
+    ("sales-2"): it takes the next one.
+  THE SITEMAP (SitemapWriter). Two passes over the pages: Split measures and
+    finds the parts, Write writes page by page. No file is held in memory
+    while it is written; OutputCompressor then reads each file whole, as it
+    does every file. The limits are SitemapLimits.Protocol; tests pass
+    smaller ones. No time of the build is written anywhere.
+  THE LINES OF ROBOTS.TXT (RobotsRules; its comment says what each kind of
+    line takes). A crawler that draws a page obeys robots.txt for every file
+    the page loads, so NO line may take /api, an application's assets/ or
+    another application. Hence every line begins with a fixed first segment of
+    the application's own routes: signed_in("/") becomes one area for each
+    first segment, never "Disallow: /"; an area that begins with a dynamic
+    segment gets no line (a note says so); a disallow route that begins with
+    one is refused. Dynamic segments further on are the hard part, because *
+    also takes slashes and nothing at all. The lines are therefore corrected
+    with EXAMPLES: addresses of every route, asked of the route table, until
+    the lines say the same; a Disallow that still takes a public page's example
+    is dropped with a note. Do not replace that by rules for single cases:
+    routes overlap in more ways than one thinks of, and the test with made-up
+    route enums finds them.
+  THE ORDER of the lines is the order in which they count (the longest first,
+    Allow before Disallow), so a crawler that takes the first line that fits
+    decides as one that follows RFC 9309.
+
+THE TESTS. FrontendBuilder.Tests/SiteFiles: RobotsRulesTests.cs asks what the
+lines DO, with a reader of its own (Helpers/RobotsReader.cs, RFC 9309 and the
+first-line reading), also for many made-up route enums against the route
+table's own answers; SitemapWriterTests.cs (the protocol's real limits, one
+below, at and one above); SiteFilesStepTests.cs (every kind of build after
+every other one, clashes, removal, what is said); and the opt-in dx build
+class.
+
+
+THE PRERENDERED PAGES: THE MECHANISM
+====================================
+(consumer view: AGENT-README.txt, PRERENDERED PAGES; how the browser takes a
+page over: THE ATTACH: THE MECHANISM)
+
+A release build with PreRender on for an application draws each of its public
+pages on the build machine and writes it as a document the backend sends for the
+page's address. How a page is drawn and what may be published is the shared
+crate's (Rust/codebrix-webplatform/src/prerender/renderer; its module comment is
+the contract); where a document goes is Core's PreRenderedPages; which pages, the
+list of THE PAGES OF THE SITE. PreRendering/PreRenderStep joins them.
+
+  EVERYTHING THAT CAN STOP A BUILD COMES BEFORE frontend-built/ IS TOUCHED.
+    PrepareAsync draws all pages, from the index.html in dx's output (the same
+    file), into a folder of its own below the frontend's target/
+    (prerendered-pages-<process id>-<guid>, removed at the end). Write, after
+    BuiltFrontendWriter, only moves the documents into their places, writes the
+    list, and compresses with OutputCompressor (removeStaleCopies off: its list
+    is not all of the application's files).
+  THE BROWSER'S BUILD gets --features codebrix-webplatform/prerender. Only a
+    prerendered application gets it, and only in a release build into a backend
+    folder: every other build passes dx the same arguments as without the
+    setting.
+  THE SECOND COMPILE (NativeFrontend) comes after dx's build of every
+    application, because dx's Tailwind writes the stylesheet that the assets'
+    names are made from, and because dx leaves the Cargo.lock complete, so that
+    --locked holds. It uses a cargo profile of its own, given with --config, in
+    the frontend's own target/ folder (codebrix-prerender/): an unchanged
+    frontend is not compiled again. DIOXUS_ASSET_ROOT is set when it is
+    COMPILED, for an application below a name. cargo's messages are read as
+    JSON; warnings that dx's build gave too are not said twice. dx writes the
+    assets' addresses into a COPY of the program (`dx tools assets`): cargo must
+    find its own as it left it.
+  DOES IT START THROUGH THE PLATFORM? The program is run once without a page.
+    The shared crate's launch answers with exit code 2 and what the program is;
+    dioxus::launch, or a main that needs a browser, does anything else. That is
+    how the build can say which line to write before any page is drawn.
+  THE BACKEND (PreRenderBackend) is started once for all applications, as
+    `dotnet exec <backend>.dll`, or by its own program when it brings its own
+    .NET. It is the assembly that was just asked for the pages, in the same
+    current directory (so the same content root), with the environment of the
+    build program and PlatformFrontendOptions.BackendEnvironmentVariables. The
+    variable CODEBRIX_WEBPLATFORM_PRERENDERING (Core's
+    PreRenderingStart.AddressVariable) tells it what it is started for and
+    carries its address: 127.0.0.1 and a port that was free a moment before.
+    Another process can take the port in between, so another one is tried when
+    the backend's output names .NET's AddressInUseException.
+  THE BACKEND'S SIDE (Backend's Internal/PreRenderingRun, added by
+    AddPlatformBackend when the variable is set). Just before the server starts it
+    puts the build's address in the place of all others - UseUrls, Run(url),
+    app.Urls, Kestrel's own end points and settings - so the build finds it and
+    nobody else does. It answers PreRenderingStart.ReadyPath with its process id
+    before anything of the backend sees the request: the build waits for that,
+    and compares the id with the process it started. Every request counts as
+    https, or UseHttpsRedirection would send the pages away. UsePlatformBackend
+    does not look at frontend-built/ then: a manifest an older build left could
+    keep the backend from starting, and so the build that replaces it from
+    working; nothing a page is drawn from may come from an earlier build either.
+    For the same reason a page cannot get a file of its own built site through
+    the client while it is drawn. The offline file is not looked at: it is about
+    visitors.
+  IT NEVER OUTLIVES THE BUILD. Disposing PreRenderBackend, in every way the step
+    can end, kills it with its child processes. When the build program itself is
+    killed, nothing disposes anything; so the build holds the backend's standard
+    input open, and PreRenderingRun ends the backend when it closes. That watch
+    begins with AddPlatformBackend: a backend that hangs before that call and
+    whose build is killed is the one case that stays.
+  ONE PROCESS FOR EACH PAGE, PreRenderPagesAtOnce of them at the same time.
+    The results keep the order of the list of pages.
+  WHAT STOPS THE BUILD AND WHAT DOES NOT. A page that is `skipped` never does.
+    Whatever is the same for every page does: the outcome `failed`, a frontend
+    that does not compile or start, a backend that does not come up, ends, or no
+    longer answers when requests have failed. A site without the pages the
+    developer switched on looks right to a person, so such a build must not
+    succeed. A program that ends without a report has shown before that it
+    starts, so that costs its page only (code `ended`: a component that draws
+    itself without an end uses up the stack). When every page is skipped for one
+    common reason the build succeeds and says what that most likely means.
+  REMOVAL. A full build empties frontend-built/, and a build of one application
+    its place, documents and all. Write then removes the documents of every
+    OTHER application that is not prerendered in this kind of build: those whose
+    setting went off, and all of them in a debug build.
+
+THE TESTS. FrontendBuilder.Tests/PreRendering: PreRenderStepTests.cs (the order,
+the stops, the pages at once, the report, removal; cargo, dx, the program and
+the backend are stand-ins, PreRenderTools), PreRenderBackendTests.cs (the sample
+site's backend, really started: ready, ends, hangs, cancelled, another address in
+its code), CargoMessagesTests.cs, PageOutcomeTests.cs;
+PlatformFrontendPreRenderTests.cs (what is refused before dx);
+Backend.Tests/PlatformBackendStartTests.cs; and the opt-in dx build class. That a
+backend ends when its build program is killed is tried by hand: kill the build
+while the sample backend hangs (SAMPLE_SITE=hangs in
+BackendEnvironmentVariables), and look for its process ten seconds later.
+
+
+THE BACKEND'S PART: PRERENDERED PAGES AND THE 404
+=================================================
+(consumer view: AGENT-README.txt, BACKEND: HOW THE FRONTEND APPLICATIONS ARE
+SERVED, and PRERENDERED PAGES, THE 404)
+
+  ONLY WITH A ROUTE TABLE. FrontendServing.ServePages takes the place of an
+    application's fallback when the manifest has its table; without one the
+    fallback is ServeIndex, index.html and 200 for every address.
+  WHICH DOCUMENT. Internal/ApplicationPages decides from the address alone: the
+    table says whether it is a page that may be prerendered, Core's
+    PreRenderedPages.GetFile names the document, and THE FILE BEING THERE
+    decides. Nothing of the documents is in the manifest, so a half-updated
+    folder is harmless, and a document left over from a page that is now
+    signed-in, switched off or gone is never sent.
+  THE NAME of a document is a hash of the percent-decoded address, because an
+    address cannot be a path: letter case, reserved names, long names, "?" and
+    ":", a page whose address is another page's folder. The documents are in
+    each application's own folder, so they are replaced with the index.html they
+    were made from. Changing the name needs no format number: a backend that
+    finds no document answers with index.html. A test holds two names.
+  THE ADDRESS IS ENCODED AGAIN, segment by segment, before it is matched.
+    Request.Path is decoded, but for an encoded slash and bytes that are no
+    UTF-8; PathString.ToUriComponent would leave "%41" in it as it is, which
+    would then be decoded twice. An address that cannot be told from another
+    one has no document (PreRenderedPages.DescribeAddressProblem).
+  THE SAME PIPELINE. Documents go through UseFiles like index.html (compressed
+    copies, ETag, ranges, Cache-Control), with a provider made to show them
+    (FrontendFileProvider.WithPreRenderedPages); the provider of ordinary
+    requests hides the folder under every spelling. ReadableFileProvider makes a
+    missing, empty or unreadable file "not found", so index.html follows.
+  THE 404 is an address no route takes, or only a route with TakesEveryAddress
+    while TreatCatchAllRouteAsNotFound is on. The status is set BEFORE the
+    static files run, which leave a status that is not 200 alone, and the
+    conditional and range headers are taken off the request first (RFC 9110,
+    13.2.1): a browser that has the body cached would otherwise get an empty
+    answer.
+  WebRootWins with an index.html in wwwroot/ switches the documents of the root
+    application off: the developer's page takes the place of the one they were
+    made from.
+
+THE TESTS. Backend.Tests/Serving/PreRenderedPagesTests.cs, NotFoundStatusTests.cs
+and PageAddressesOnKestrelTests.cs (percent-encoded addresses on a real server);
+Internal/ReadableFileProviderTests.cs; Core.Tests/PreRendering.
+
+
+THE ATTACH: THE MECHANISM
+=========================
+(consumer view: AGENT-README.txt, PRERENDERED PAGES, BEFORE THE ATTACH and IN THE
+BROWSER)
+
+How the application takes a prerendered page over in the browser. Two pieces of
+code do it, and a third is waited on:
+
+  dioxus-web, patched    the cargo feature `attach` (src/attach/): runs the
+                         application with every change to the page skipped until
+                         it comes to rest, compares, binds its nodes to the
+                         elements that are there - or draws the page afresh in
+                         place. Vendored; Rust/vendoring/dioxus-web/
+                         PATCH-NOTES.txt has each patch and why Dioxus's own
+                         hydration does not fit.
+  wasm-splitter, patched counts the pieces of the application that are being
+                         loaded, and works outside a browser.
+  the shared crate       src/prerender (its module comment has the overview):
+                         what the two sides know of each other and of the
+                         platform.
+
+  THE INTERFACE between dioxus-web and the shared crate is one value,
+    dioxus_web::attach::Hooks, set by prerender/start.rs during the first draw
+    (the set-up call):
+      waiting      whether a request or a piece of the application's code is
+                   under way (requests_in_flight, wasm_splitter::loads_under_way)
+      check_page   whether the page the application drew is the one the mark
+                   was written for (page_code::check)
+      done         the application is live: the page's answers are forgotten, the
+                   types crate's attach::end() wakes whoever waits, title and
+                   classes are set, whoever was told "not known" is asked again,
+                   and after an attach (not after a page drawn afresh) pictures
+                   that are complete are sent their event again, in a task of
+                   its own
+    dioxus-web treats the mark as an opaque text; the shared crate never touches
+    a node.
+  THE COURSE of an attach (src/attach/start.rs)
+     1. SETTLE (settle.rs). The application is drawn, and goes on drawing, with
+        every change to the page skipped, until it is at rest or a limit ends it
+        (THE LIMITS, below).
+     2. THE ACCOUNT OF THE NUMBERS (drawn.rs) is kept meanwhile. Each skipped
+        change that creates, numbers, moves, replaces or removes a node is
+        carried out on nodes without content, so that it is known which node
+        each number was given to last (A NUMBER THAT TWO NODES HAVE, below).
+     3. WALK (Places::of in bind.rs). The application's tree is gone through in
+        the order in which the HTML numbers its nodes: the place, the number and
+        the kind of each. When a part is not there at all, the application is
+        stopped, with the error.
+     4. CHECK (check.rs). `check_page` and the count of the marks in the page say
+        whether it is the page the application has drawn.
+     5. REDRAW (redraw.rs), only when it is not: the application's own page is
+        put in its place, numbered in the same way, and the warning written.
+     6. BIND (Places::bind). The same for both: the numbers are handed to the
+        interpreter's `hydrate`, those that two nodes have are settled by the
+        account, and the fields of forms are filled. The account is dropped.
+     7. THE MARK is taken off the root element, and `done` is called.
+     8. The contents and styles that are set again, and the mounted events, are
+        carried out.
+    Nothing is awaited between the walk and the last step, so nobody outside sees
+    a page in between.
+  THE WINDOW IS NOT SCROLLED while the application is being attached
+    (src/history.rs). When it starts, the router puts an address with a hash or
+    a query the route does not declare into the route's own form, and a change
+    of the address scrolls to the top; but the visitor is reading already.
+  THE MARK, data-attach="<nodes>:<code>" on the root element (page_code.rs): how
+    many nodes the application binds, and a code over everything that is in the
+    page. Where a component or a list begins stays out of it, because the
+    browser's application has a component around a lazily loaded piece that the
+    build machine's has not.
+  THREE THINGS NUMBER THE NODES OF A PAGE ALIKE, or nothing binds: dioxus-ssr,
+    which writes the numbers into the HTML; dioxus-web's src/attach/bind.rs; and
+    page_code.rs, which counts them. The shared crate's tests compare the first
+    with the last; the second is proved by an attached page in a browser.
+  A NUMBER THAT TWO NODES HAVE (dioxus-core's patches and dioxus-web's patch
+    0010; their PATCH-NOTES.txt).
+    THE DEFECT is upstream's, in dioxus-core, and is met by every application,
+    prerendered or not, built with crates.io's release. When a
+    SuspenseBoundary that has been shown goes behind its fallback again,
+    dioxus-core gives the numbers of its nodes back and leaves them written where
+    it keeps them; when something behind the fallback then changes, it gives them
+    back a second time, though they may be somebody else's by now. So one number
+    can go to two nodes that are both on the page. And for what is under a
+    boundary INSIDE the one that is behind its fallback it goes on writing
+    changes, for nodes that are not on the page.
+    IN AN ORDINARY DRAW the interpreter's table keeps the node that got the
+    number last, and a change meant for the other one reaches that node: an old
+    text, or an exception that leaves the application dead in that tab. An order
+    that leads there is the backend's answers before a lazily loaded piece, and
+    a prerendered page always has it, for its answers are in it.
+    THE CURE IS IN THE PLATFORM'S OWN dioxus-core (Rust/vendoring/dioxus-core),
+    and is still to be reported upstream. It needs both halves, a patch each: a
+    number that has been given back is forgotten where it was written, and
+    nothing is written to the page for what is behind the fallback of any
+    boundary, the next one or one further out. The first half alone makes it
+    worse: the changes of the second kind then carry numbers of no node, and one
+    of them is 0, the application's root element.
+    THE NET UNDER THE ATTACH, dioxus-web's patch 0010, for a dioxus-core that
+    has the defect. Bound in the order of the page, such a number would
+    often go to the wrong one of the two, for example to the comment of an empty
+    place, and the first attribute set on it would end the application. The
+    account of the numbers says which node an ordinary draw would have left it
+    with, and that one is bound. The numbers of nodes that are not on the page get
+    an empty node each while something is suspended, because an ordinary draw's
+    table has an entry there too. The attach ends with the same table as an
+    ordinary draw: as good as one, and no better. With the patched dioxus-core it
+    finds nothing to settle.
+    THE TESTS, in the shared crate, let the parts of an application arrive in
+    every combination of a few steps. page_ids_tests.rs is dioxus-core's: no two
+    nodes have one number, and no change is aimed at the root element or at no
+    node. It fails on crates.io's dioxus-core; when it passes on a new one
+    without the patches, they can go, and 0010 with them.
+    attach_numbers_tests.rs is 0010's.
+  attached() IS IN THE TYPES CRATE (types/src/attach.rs), so that an add-in can
+    wait without the browser-bound crate. begin() without end() is what makes it
+    wait for ever on the build machine: the renderer never ends what it begins.
+    There is no cfg for it; with one, an add-in's host tests would hang.
+  THE LIMITS of coming to rest are constants of settle.rs, and the renderer has
+    the same rule with the build's own limit (renderer/draw.rs): both stop at
+    the same page. An application that KEEPS DRAWING is given up at its limit,
+    and the check decides. One that is STILL WAITING at the limit, for an answer
+    or for a piece of its code, is not: it is attached if its page is already
+    the one that arrived; otherwise nothing is attached and NOTHING IS DRAWN
+    AFRESH. Its own page is unfinished, and would take away the one the visitor
+    is reading, on a slow connection only to bring it back a little later. The
+    console has one warning, the page stays as it arrived with its ordinary
+    links, and the application goes on coming to rest until what it waits for is
+    there. The price: with a piece that is lost for good, buttons do nothing
+    until the visitor opens the next page. A lost piece cannot be told from a
+    slow one, because the splitter's JavaScript does not report it.
+  THE FIELDS OF FORMS: renderer/form_fields.rs AND fill_fields IN bind.rs ARE A
+    PAIR; change one with the other. Dioxus writes a field's content under names
+    no browser knows (`value` on a select or textarea, initial_value,
+    initial_checked, initial_selected). The renderer writes HTML's words beside
+    them, so a field shows its content before the application is there;
+    fill_fields writes the same at the binding, which a page drawn afresh needs.
+    So both end as the same page. What the application HOLDS of a field (a
+    value, checked or selected that can change) is set once more at the binding:
+    what a visitor did before the attach is not played back to the application,
+    and without this the field would show one content while the application goes
+    on with another. A field with only an initial_value keeps what was typed.
+  THE ANSWERS A PAGE CARRIES. What a page was drawn from is written into it as
+    skeletons that point at the page's own text (block.rs has the format), so
+    the text is delivered once. The writer sorts them by address, or two builds
+    would differ. Before a document is written the renderer reads it back and
+    proves that every answer returns byte for byte (renderer/proof.rs) with the
+    browser's own reader; only how a text is FOUND differs (page_text.rs in the
+    DOM, page_html.rs on the build machine), and that is the one thing the proof
+    cannot see.
+
+WHAT A DIOXUS UPGRADE HAS TO LOOK AT, besides replaying the patches
+(Rust/vendoring/dioxus-core, dioxus-web and wasm-splitter; PLATFORM CRATES
+PATCHED BY HAND has the commands) and moving dioxus-ssr with the rest:
+  - the exact versions of dioxus-web, wasm-splitter, dioxus-ssr, dioxus-history
+    and dioxus-document in the shared crate's Cargo.toml;
+  - how dioxus-ssr numbers nodes and writes its marks and escapes (page_code.rs,
+    page_html.rs, page_text.rs, html.rs), and Dioxus's names for the content of
+    a form's field (form_fields.rs, fill_fields);
+  - whether dioxus-core without its patches still gives one number to two nodes
+    (page_ids_tests.rs; A NUMBER THAT TWO NODES HAVE), and that the account of the numbers
+    (dioxus-web's src/attach/drawn.rs) still does what the interpreter does;
+  - ReactiveContext and Subscribers (gate.rs), the Document trait (document.rs),
+    ErrorContext and the scope tree (renderer/checks.rs), the placeholder text of
+    an asset without an address (renderer/mod.rs);
+  - dioxus-router-macro's reading and ordering of routes (macros/;
+    Rust/vendoring/dioxus/UPGRADE-README.txt), and how the router's history takes
+    an application's name off an address (dioxus-web's history.rs), which the
+    backend's 404 follows;
+  - in dx: `dx tools assets`, the profile name in the path of cargo's output
+    (CompiledRouteTable.GetPath), DIOXUS_ASSET_ROOT, and that a split bundle
+    still loses the route table's section;
+  - then the shared crate's tests, the opt-in dx build class, and pages in a
+    browser.
+
+THE TESTS. In the shared crate: src/prerender/tests.rs (both sides, an attach
+played by hand), renderer/tests.rs (every reason a page is not published, with a
+program for each page), renderer/form_fields.rs, attach_numbers_tests.rs (which
+node keeps a number that two have: dioxus-web's src/attach/drawn.rs against a
+model of the page, over many timings), page_ids_tests.rs (dioxus-core's patches,
+in the same way), and the last sections of the tests in api/client.rs and
+signalr/tests.rs (what waits, what the page answers).
+start.rs, page_text.rs and pictures.rs compile for the browser only and are
+proved there; so is the rest of dioxus-web's part, src/attach/ and the change in
+src/history.rs. NO TEST OF THIS REPOSITORY RUNS THEM: after a change there, do
+what WHAT IS TESTED WHERE says is done by hand, on pages with a form, with
+pictures, opened at a part (#...), and with a piece of a split application held
+back for longer than the limit.
 
 
 COMPRESSION: THE MECHANISM
@@ -1131,15 +1991,18 @@ the list, a .br / .gz that is not in the list and whose file is missing is
 deleted (stale). A .br / .gz in the list with no file beside it is an
 application's own file and is left alone. PlatformFrontend.WriteBuiltFile
 compresses one additional file of the build program's the same way
-(PlatformFrontendBuiltFileTests.cs). ServeAsync never calls it. Only
+(PlatformFrontendBuiltFileTests.cs), SiteFiles/SiteFilesStep robots.txt and the
+sitemap, and PreRendering/PreRenderStep the documents of the prerendered pages;
+none of them looks for stale copies, because their list is not all of the
+folder's files. ServeAsync never calls it. Only
 System.IO.Compression is used.
 
 THE COPIES AT RUN TIME. Internal/ManifestHidingFileProvider is the
 built-site provider (frontend-built/): it hides the manifest, the folder's
-.gitignore and a copy BY
-NAME (IsCopyAddress: the last segment, with the same Windows spellings as for
-the manifest, ends in .br / .gz and the address without the suffix is a
-file) and in directory listings; GetCopy reads a copy from the inner
+.gitignore, the prerendered pages (Core's PreRenderedPages.IsInFolder) and a
+copy BY NAME (IsCopyAddress: the last segment, with the same Windows
+spellings as for the manifest, ends in .br / .gz and the address without the
+suffix is a file) and in directory listings; GetCopy reads a copy from the inner
 provider. Internal/FrontendFileProvider combines it with wwwroot/ by
 FilePrecedence; only the built side has copies. Internal/
 PrecompressedFileMiddleware runs just before
@@ -1449,10 +2312,13 @@ What ships inside each nupkg:
     THIRD-PARTY-NOTICES.txt  (the ROOT file - see NOTICES)
   and:
     FrontendBuilder          the shared Rust crate's source, the
-                             platform's Cargo.lock and the list of web-sys's
-                             released features (in the ASSEMBLY);
+                             platform's Cargo.lock, the list of web-sys's
+                             released features and the list of the modified
+                             crates (in the ASSEMBLY);
                              tools/frontend-crates/platform-crates.zip and
                              THIRD-PARTY-NOTICES-PlatformCrates.txt;
+                             tools/frontend-page-list/CodeBrix.WebPlatform
+                             .PageList.dll;
                              buildTransitive/<id>.targets
     BackendMapper            the five templates (in the assembly)
     each host-tools package  tools/frontend-tools/<rid>/: dx, wasm-bindgen,
@@ -1482,6 +2348,9 @@ THE MAINTAINER TOOL: LibraryChecker
     ... -- notices --write                         (regenerate the notices)
     ... -- revendor | revendor-tools               (re-vendor; network)
     ... -- patch-web-sys                           (web-sys by rule; offline)
+    ... -- patch-crates                            (the crates patched by hand,
+                                                   from archive and patches;
+                                                   offline)
     ... -- proof                                   (Node-free proof; Docker)
 
 It finds the repository root by walking up to the folder that holds
@@ -1507,7 +2376,12 @@ header; its tests run every check too. The checks, by group:
              its crates.io archive, reproduced offline, differs from the
              archive ONLY by removed #[cfg(web_sys_unstable_apis)] lines and
              its checksum file (checked independently of the rule), and its
-             two generated records are current
+             two generated records are current; each platform crate with an
+             archive in Rust/vendoring is that archive plus its numbered
+             patches, byte for byte, with the conditions for changing it met
+             (one check per crate; PLATFORM CRATES PATCHED BY HAND); and the
+             modified crates are listed, stated in the root notices, and the
+             only ones with a change of ours
   licenses   the platform's crates compiled into a platform application (the
              wasm32 build of the crate set) against the strictest tier; all
              of the platform's crates against the vendored tier; each tool's
@@ -1559,9 +2433,10 @@ VENDORED SNAPSHOTS
 ==================
 Rust/vendor (the platform's crates) and tools/dx-native-tools/sources/vendor
 (the tools' crates) are point-in-time snapshots, exactly as crates.io
-published them - with ONE exception, the platform's web-sys, which the
-maintainer tool patches BY RULE, change notices included (THE ONE PATCHED
-PLATFORM CRATE: web-sys).
+published them - except the platform's MODIFIED crates, which the maintainer
+tool makes, change notices included: web-sys, patched BY RULE (THE PLATFORM
+CRATE PATCHED BY RULE: web-sys), and each crate with numbered patch files in
+Rust/vendoring/<crate>/ (PLATFORM CRATES PATCHED BY HAND).
 They are never edited by hand:
   - `cargo vendor` records a checksum for every file, and cargo refuses to
     build from a crate whose files no longer match;
@@ -1577,7 +2452,9 @@ the folders hold far more than what is linked.
 
 THE CRATE SET decides the platform's crates: Rust/platform-crates/Cargo.toml
 names the shared crate (as a path dependency), every Dioxus feature an
-application may use and the crates offered to every frontend by name (an
+application may use and the crates offered to every frontend by name
+(Dioxus's HTML renderer, dioxus-ssr, which the set names by itself and not
+through dioxus's `ssr` feature - Rust/vendoring/dioxus/UPGRADE-README.txt; an
 XML reader, roxmltree, approved by the owner at its version 2026-11-28: it
 reads XML, it does not write it; it needs only memchr, which the set
 carries; and DEFLATE / zlib / gzip, flate2, approved by the owner at its
@@ -1596,12 +2473,19 @@ first.
 PATCHES
 =======
 A third-party source may be changed only as a last resort and only with the
-repository owner's approval. PATCHES ARE FOR TOOLS ONLY - the crates compiled
-into applications are as crates.io published them - with ONE EXCEPTION the
-owner approved (2026-11-28): the platform's web-sys, patched BY RULE, not
-by hand (next section). The patched tool sources are the Dioxus CLI and the bundle splitter it uses
-(wasm-split-cli); each has its archive, patches and PATCH-NOTES.txt in a folder
-of its own under tools/dx-native-tools/vendoring/.
+repository owner's approval, given for each crate by name. Three kinds of
+source are patched:
+  - THE TOOLS' SOURCES (this section): the Dioxus CLI and the bundle splitter
+    it uses (wasm-split-cli). Each has its archive, patches and
+    PATCH-NOTES.txt in a folder of its own under
+    tools/dx-native-tools/vendoring/.
+  - THE PLATFORM'S web-sys, BY RULE, not by hand (THE PLATFORM CRATE PATCHED
+    BY RULE: web-sys).
+  - PLATFORM CRATES PATCHED BY HAND (the section of that name): the crates the
+    owner approved are dioxus-core, dioxus-web and wasm-splitter.
+Every other crate compiled into applications is as crates.io published it.
+
+THE TOOLS' SOURCES:
 
   - The pristine source is the .crate archive in
     tools/dx-native-tools/vendoring/<tool>/, with its crates.io checksum in
@@ -1628,7 +2512,7 @@ between two successive states, so that they apply in order), update
 PATCH-NOTES.txt, run `LibraryChecker patches`, and rebuild the programs
 (tools/dx-native-tools/README.txt).
 
-THE ONE PATCHED PLATFORM CRATE: web-sys
+THE PLATFORM CRATE PATCHED BY RULE: web-sys
 (the owner's rulings of 2026-11-28; consumer view: AGENT-README.txt, THE
 PLATFORM'S CRATES, WEB-SYS: THE RELEASED DECLARATIONS)
   WHAT: crates.io's web-sys hides many declarations behind
@@ -1742,6 +2626,115 @@ PLATFORM'S CRATES, WEB-SYS: THE RELEASED DECLARATIONS)
   MOVING TO ANOTHER web-sys: Rust/vendoring/web-sys/UPGRADE-README.txt - it
     is the repository owner's decision, never routine.
 
+PLATFORM CRATES PATCHED BY HAND
+(consumer view: AGENT-README.txt, THE PLATFORM'S CRATES)
+  WHAT: a crate that is compiled into applications and that the platform needs
+    changed. It has a folder of its own, Rust/vendoring/<crate>/, with
+      <crate>-<version>.crate, .sha256   the pristine crates.io archive (cargo
+                                         keeps the one it downloaded in its
+                                         registry cache) and its crates.io
+                                         checksum, the one Cargo.lock records
+      NNNN-short-name.patch              the patches, numbered 0001, 0002, ...
+      PATCH-NOTES.txt                    for each patch, under its full file
+                                         name: what it changes, why, what
+                                         effect it has, when it can be dropped
+      UPGRADE-README.txt                 how the crate moves
+      LICENSE-APACHE                     the licence text, when the archive
+                                         has none
+    WHICH CRATES these are is decided by the folders alone: every folder there
+    with an archive or a patch file (web-sys excepted). No code names them. A
+    folder with an archive and no patch is a crate SET UP for patches: it must
+    equal its archive.
+  THE RULES FOR A PATCH FILE:
+    - Unified diff (`diff -ruN a b`) with paths that start a/ and b/, UTF-8,
+      line feeds, against the state the patch before it left. It is applied
+      strictly: every hunk at exactly its line, no offset, no fuzz.
+    - EVERY CHANGED PLACE carries a comment that starts "CodeBrix change:", a
+      `use` line or a line of Cargo.toml too. A place is a run of removed and
+      added lines; runs with at most six unchanged lines between them are one
+      place. The comment stands among the added lines or in the three
+      unchanged lines before or after (so a later patch may change a place an
+      earlier one marked). A new file carries it once.
+    - Never written into a patch, because the tool adds them BY RULE when a
+      crate has at least one patch: the change notice, the licence text, the
+      checksum file (next).
+    - .rs, .toml, .toml.orig and .md files can be changed or added: the kinds
+      whose comment form CratePatch.ChangeNotice knows. A file can be removed
+      (a binary with the delete-file line above); a licence or copyright file
+      cannot, and neither can a line with a copyright or licence statement.
+    - A cargo feature or dependency is added in Cargo.toml, the file cargo
+      reads (and in Cargo.toml.orig, for the reader). A dependency must be one
+      of the platform's crates.
+  HOW A CRATE IS MADE: never by hand. `LibraryChecker patch-crates` (and
+    `revendor`, after cargo vendor) unpacks the archive as cargo vendor writes
+    it, applies the patches in order, puts THE CHANGE NOTICE at the top of
+    every file that differs from the archive (and a form saying "added" at the
+    top of a file the archive does not have), puts LICENSE-APACHE into the
+    crate when its archive has no such text, and writes .cargo-checksum.json
+    (its "package" entry stays the crates.io checksum, so no lock moves). Then
+    it replaces the folder in Rust/vendor if that differs, writes
+    PATCHED-CRATES.txt, removes cargo's record of a replaced crate from the
+    repository's own target/ folders (the paragraph CARGO DOES NOT COMPILE A
+    CHANGED VENDORED CRATE AGAIN BY ITSELF, above, holds here too), and lets
+    cargo bring the crate set's and the shared crate's Cargo.lock in step,
+    offline. It is offline throughout, and replaces nothing when any patch
+    does not apply. (PatchedCrates/CratePatch.cs, Maintenance/
+    VendorCommand.cs)
+  THE RE-VENDORING gives cargo the crates with patches BY PATH, patched
+    (--config patch.crates-io.<crate>.path=...): crates.io's index does not
+    know a feature or a dependency that a patch adds, so a crate set or shared
+    crate that names one would not resolve against it. cargo then writes the
+    crate neither into Rust/vendor nor, as a crates.io crate, into the lock
+    file; `revendor` puts both right afterwards, by making the crate and
+    resolving once more, offline, from the finished folder.
+  THE LICENCE ELECTED for a crate with patches is Apache-2.0, as for web-sys,
+    and the conditions of its section 4 are met the same way: 4(a) the licence
+    text inside the crate (no crate of the Dioxus project ships one, so the
+    tool puts it in; it is the text as the Apache Software Foundation publishes
+    it); 4(b) the change notice in every modified or added file, and the change
+    stated in the generated notices (by the tool, from the patches) and in the
+    root THIRD-PARTY-NOTICES.txt (by hand, one paragraph per crate); 4(c) no
+    copyright or licence statement taken out; 4(d) no NOTICE file in the
+    archive.
+  THE GATE (`LibraryChecker patches`; Checks/CratePatchCheck.cs), per crate:
+    the archive has its recorded checksum, and the crate set's Cargo.lock names
+    that version and checksum; the crate made again from archive and patches
+    equals Rust/vendor byte for byte, checksum file included; compared with the
+    archive directly, every file that differs begins with the change notice and
+    no other carries one; every changed place has its comment; every patch is
+    named in PATCH-NOTES.txt and nothing else is; the licence conditions above.
+    Over all crates: PATCHED-CRATES.txt is current; the root notices name
+    exactly the modified crates (a paragraph that begins "  <crate>:
+    MODIFIED."); and no other crate of Rust/vendor carries a change notice or a
+    "CodeBrix change:" comment. The `vendor` check sees a patched crate as any
+    other: its files match its checksum file.
+  TO MAKE OR CHANGE A PATCH: work in a scratch folder outside the repository, on
+    an unpacked archive with the patches before it applied; write the patch
+    file(s) into Rust/vendoring/<crate>/; bring PATCH-NOTES.txt up to date; run
+    `LibraryChecker patch-crates`; state the crate in the root
+    THIRD-PARTY-NOTICES.txt when this is its first patch; run `LibraryChecker
+    notices --write` and read the difference; run `LibraryChecker`, the shared
+    crate's Rust tests and the solution's tests.
+  TO SET UP ANOTHER CRATE (the owner approves it by name first): make its folder
+    with the archive, the .sha256 file, the two text files and, when the
+    archive has no licence text, LICENSE-APACHE. A crate that does not offer
+    Apache-2.0 is refused by the gate.
+  TO TAKE THE PATCHES OUT: delete the patch files and their entries, and run the
+    same steps. Delete the crate's folder only after that: the gate reports a
+    vendored crate with a change of ours and no records.
+  UPGRADING: the archive and the patches move with the crate. dioxus-core,
+    dioxus-web and wasm-splitter are crates of the Dioxus release, so EVERY
+    DIOXUS UPGRADE REPLAYS THEIR PATCHES (their UPGRADE-README.txt) and then looks at what THE
+    ATTACH: THE MECHANISM lists. `patch-crates` and
+    `revendor` refuse a crate set that names another version than the archive.
+  ADD-INS: a package that brings a crate bundle carries such a crate only as the
+    platform's copy (its master), by content, like web-sys
+    (Crates/PatchedCratesTests.cs proves it with the archive the package
+    carries).
+  THE TESTS: LibraryChecker.Tests, PatchedCrates/, Checks/CratePatchCheckTests
+    .cs, Checks/NoticesCheckTests.cs and Maintenance/VendorCommandTests.cs, on
+    a crate and patches made up there.
+
 
 UPGRADING A VENDORED LIBRARY (generic procedure)
 ================================================
@@ -1764,10 +2757,12 @@ including which other libraries have to move with it. Read it first.
     Anything rejected goes through "WHEN THE GATE REJECTS SOMETHING" above
     before the upgrade continues. Do not commit a vendor folder the gate
     rejects.
- 4. RE-APPLY THE PATCHES (tools). Apply each numbered patch to the new
-    source in order. One that no longer applies is re-made by hand against
-    the new code, guided by its PATCH-NOTES.txt entry; first check whether
-    upstream has made it unnecessary.
+ 4. RE-APPLY THE PATCHES (tools, and the platform crates patched by hand). Apply
+    each numbered patch to the new source in order. One that no longer applies
+    is re-made by hand against the new code, guided by its PATCH-NOTES.txt
+    entry; first check whether upstream has made it unnecessary. For a platform
+    crate this comes BEFORE step 2: its new archive and patches must be in
+    Rust/vendoring/<crate>/ when `revendor` runs.
  5. REGENERATE THE NOTICES. `LibraryChecker notices --write`, and read the
     difference.
  6. BUILD AND TEST. The solution (the package re-packs the crates), the
@@ -1794,9 +2789,10 @@ for each piece of third-party software a package CARRIES - the platform's
 crates (FrontendBuilder) and dx and wasm-bindgen (host tools) - with the
 accepted exceptions stated plainly and a pointer to the GENERATED notices that
 travel with them. Never paste generated text into it. Its entry for the
-platform's crates says that the licence elected for the one modified crate,
-web-sys, is Apache-2.0 and how each condition of that licence's section 4 is
-met (THE ONE PATCHED PLATFORM CRATE: web-sys, above, has the detail).
+platform's crates names each modified crate in a paragraph that begins
+"  <crate>:  MODIFIED." (the gate asks for exactly those), and says that the
+licence elected for it is Apache-2.0 and how each condition of that licence's
+section 4 is met (PATCHES, above, has the detail).
 
 THE GENERATED FILES (written by `LibraryChecker notices --write` from the
 same licence audits the gate judges; each is a hand-written header plus the
@@ -1804,6 +2800,8 @@ generated part; edit only the header):
   Rust/notices/THIRD-PARTY-NOTICES-PlatformCrates.txt
       header notices-header-PlatformCrates.txt beside it, which carries the
       SignalR client's notice too, so the file is complete for a built site.
+      Its line @HAND-PATCHED-CRATES@ is replaced by the statement on the
+      crates patched by hand, generated from their patches.
       Packed into the FrontendBuilder package and handed to applications by
       PlatformCrates.ReadNotices.
   tools/dx-native-tools/notices/THIRD-PARTY-NOTICES-Dioxus.txt, -WasmBindgen
@@ -2232,9 +3230,49 @@ Rust (the shared crate)
   - What every platform page needs from the browser and cannot get from
     Dioxus under the site's Content-Security-Policy (the page title) goes in
     browser.rs.
+  - PRERENDERED PAGES: THE PAGE AN APPLICATION DRAWS BEFORE IT IS ATTACHED
+    MUST BE THE PAGE THE BUILD MACHINE DREW. src/prerender holds the crate's
+    part; its module comment says how it works. For every helper that asks the
+    browser something, new ones too, decide which of these it is:
+      * it can wait: prerender::wait_until_attached!() before it asks;
+      * it cannot: `if prerender::not_known() { return <not known>; }`, which
+        also has the component that asked drawn again after the attach. A
+        helper whose type cannot say "not known" gets an `_if_known` form, and
+        its plain form calls prerender::stand_ins::note, so that a page that
+        asked it on the build machine is not published;
+      * its answer is the same on both machines, or belongs to the address the
+        page was opened with: nothing.
+    THE RENDERER (src/prerender/renderer; its module comment is the contract
+    with the frontend build: arguments, report, exit codes) draws one page a
+    process. Whatever makes a page unfit to be published is a Reason: a word
+    for counting, and a finished sentence that names the page and says what to
+    do. The frontend build passes the word through; the consumer's list of them
+    is in AGENT-README, PRERENDERED PAGES. A page with a password field is one
+    (password_field): until the attach the browser sends a form itself, with the
+    fields in the page's address. THE BLOCK OF ANSWERS (src/prerender/block.rs has the format and its
+    number) is read by one piece of code, in the browser and in the
+    renderer's proof; a change to the format raises the number, and a browser
+    that finds another number asks the backend.
+    Outside a browser no helper may panic (web_sys::window() and js_sys::Date
+    do) or depend on the machine: ask browser.rs's window() and clock(),
+    which are None there. The platform's own requests take page_origin(),
+    never origin(). A request that needs sign-in or changes state waits for
+    the attach (api/client.rs, is_the_visitors); every request is counted
+    (prerender::InFlight) from when it is taken up to its answer.
+  - THE CARGO FEATURE `prerender` MUST COST NOTHING WHEN IT IS OFF. In a
+    browser build without it src/prerender/off.rs stands in for the module,
+    with the same names, so the rest of the crate has no conditions of its
+    own; a name added to one is added to the other. That is also why waiting,
+    and what the REST client does for the page's answers, are macros: an
+    `await` that is ready at once still costs a state, and a result that is
+    looked at still costs a function. Proof
+    after a change here: build a small frontend that uses the client, the hub
+    and the browser helpers for wasm32, in release with fat LTO, against the
+    crate before and after, and compare the .wasm code sections.
   - What the platform's family packages (an audio library, a graphics
     library) meet through goes in the TYPES crate (types/src/timeline.rs:
-    traits, plain data and a thread-local registry), re-exported by the
+    traits, plain data and a thread-local registry; types/src/attach.rs: the
+    wait for the attach of a prerendered page), re-exported by the
     shared crate, so such a package can depend on the types crate alone and
     one registry serves both paths. The registry never holds a borrow while
     a provider's code runs (a lookup clones the Rc; a replaced or removed

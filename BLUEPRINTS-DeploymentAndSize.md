@@ -915,6 +915,10 @@ public class DownloadBudgetTests
   can find a page's piece and refuse an engine piece by name.
 - Code that changes length renames most pieces (AGENT-README, FILE NAMES AND
   THE BROWSER'S CACHE); match on the stable part of the name, never on the hash.
+- Switching prerendering on makes the main file of each prerendered application
+  larger, by the code that attaches it to the page that arrived. That is a size
+  moved on purpose: reset the budget (BLUEPRINTS-PrerenderedPages.md, "Keep a
+  prerendered page light").
 - Keep the measured figures and the date they were measured in the comment
   beside the constants, so the next reset knows what moved.
 - A test that finds no built site skips rather than fails, so the suite

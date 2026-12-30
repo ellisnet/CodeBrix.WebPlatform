@@ -96,6 +96,20 @@ public class PlatformFrontendTests
             "build", "--platform", "web", "--release", "--debug-symbols", "true", "--base-path", "sales", "--wasm-split", "--keep-names");
 
     [Fact]
+    public void GetDxBuildArguments_adds_the_feature_to_a_release_build_of_a_prerendered_application_only()
+    {
+        //Act
+        var on = PlatformFrontend.GetDxBuildArguments(FrontendConfiguration.Release, "sales", true, false, true);
+        var off = PlatformFrontend.GetDxBuildArguments(FrontendConfiguration.Release, "sales", true, false, false);
+        var debug = PlatformFrontend.GetDxBuildArguments(FrontendConfiguration.Debug, "sales", true, false, true);
+
+        //Assert
+        on.Should().Equal("build", "--platform", "web", "--release", "--debug-symbols", "false", "--base-path", "sales", "--wasm-split", "--features", "codebrix-webplatform/prerender");
+        off.Should().Equal(PlatformFrontend.GetDxBuildArguments(FrontendConfiguration.Release, "sales", true));
+        debug.Should().Equal(PlatformFrontend.GetDxBuildArguments(FrontendConfiguration.Debug, "sales", true));
+    }
+
+    [Fact]
     public void GetDxBuildArguments_keeps_the_function_names_of_a_debug_build()
         => PlatformFrontend.GetDxBuildArguments(FrontendConfiguration.Debug, null, false, true).Should().Equal("build", "--platform", "web", "--keep-names");
 

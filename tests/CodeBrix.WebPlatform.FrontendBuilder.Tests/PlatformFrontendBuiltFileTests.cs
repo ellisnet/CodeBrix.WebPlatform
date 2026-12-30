@@ -119,6 +119,9 @@ public class PlatformFrontendBuiltFileTests
     [InlineData("legal/.gitignore", ".gitignore")]
     [InlineData("notices.txt.br", "compressed copy")]
     [InlineData("notices.txt.GZ", "compressed copy")]
+    [InlineData("_codebrix-prerendered/notices.html", "'_codebrix-prerendered', the folder the build keeps an application's prerendered pages in")]
+    [InlineData("legal/_CodeBrix-PreRendered/notices.html", "Give the additional file another place.")]
+    [InlineData("_codebrix-prerendered", "prerendered pages")]
     [InlineData("sales/notices.txt", "folder of the application 'sales'")]
     [InlineData("sales", "application 'sales''s folder")]
     public void WriteBuiltFile_refuses_a_path_the_build_owns_or_that_leaves_the_folder(string path, string expected)
@@ -151,6 +154,46 @@ public class PlatformFrontendBuiltFileTests
         //Assert
         site.Should().Throw<FrontendBuildException>().WithMessage("*'assets/style.css' is a file of the root application's built site*");
         directory.Should().Throw<FrontendBuildException>().WithMessage("*'legal' is a folder*");
+    }
+
+    [Theory]
+    [InlineData("robots.txt", "RobotsTxt")]
+    [InlineData("sitemap.xml", "Sitemap")]
+    [InlineData("Sitemap-news.xml", "Sitemap")]
+    public void WriteBuiltFile_refuses_a_file_the_release_build_writes_itself(string path, string setting)
+    {
+        //Arrange
+        using var folder = new TempFolder();
+        var frontend = Create(folder, o => (o.RobotsTxt, o.Sitemap, o.BaseUrl) = (true, true, "https://www.example.com"));
+        var without = Create(folder);
+
+        //Act
+        Action release = () => frontend.WriteBuiltFile(folder.Combine("backend"), path, "text", cancellationToken: TestContext.Current.CancellationToken);
+        Action others = () =>
+        {
+            frontend.WriteBuiltFile(folder.Combine("backend"), path, "text", FrontendConfiguration.Debug, TestContext.Current.CancellationToken);
+            frontend.WriteBuiltFile(folder.Combine("backend"), "legal/" + path, "text", cancellationToken: TestContext.Current.CancellationToken);
+            without.WriteBuiltFile(folder.Combine("backend"), path, "text", cancellationToken: TestContext.Current.CancellationToken);
+        };
+
+        //Assert
+        release.Should().Throw<FrontendBuildException>().Which.Message.Should().Be($"'{path}' is a file the build writes itself, because {setting} is on. Give the additional file another name, or switch {setting} off to write your own.");
+        others.Should().NotThrow();
+    }
+
+    [Fact]
+    public void WriteBuiltFile_leaves_a_compressed_file_of_the_applications_own_alone()
+    {
+        //Arrange
+        using var folder = new TempFolder();
+        var frontend = Create(folder);
+        var own = folder.Write("backend/frontend-built/data.tar.gz", "an archive to download, without a data.tar beside it");
+
+        //Act
+        frontend.WriteBuiltFile(folder.Combine("backend"), "NOTICES.txt", Notices, cancellationToken: TestContext.Current.CancellationToken);
+
+        //Assert
+        File.Exists(own).Should().BeTrue();
     }
 
     [Fact]

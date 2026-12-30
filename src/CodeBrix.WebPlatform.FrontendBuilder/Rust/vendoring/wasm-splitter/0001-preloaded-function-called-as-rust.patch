@@ -1,0 +1,67 @@
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -68,10 +68,21 @@
+ /// }
+ /// ```
+ pub struct LazyLoader<Args, Ret> {
+-    imported: unsafe extern "C" fn(arg: Args) -> Ret,
++    // CodeBrix change: which kind of function it is, so that each is called as what it is.
++    function: LoaderFunction<Args, Ret>,
+     key: &'static LocalKey<LazySplitLoader>,
+ }
+ 
++// CodeBrix change: the function of a loader. The import of a split module follows the C calling
++// convention, because the macro that writes it declares it so; the function of a loader that is
++// already resolved is an ordinary Rust function. Calling a Rust function through a C function
++// pointer is undefined behaviour: the two conventions pass by-value arguments and results in
++// different places, so the function reads something else than it was given.
++enum LoaderFunction<Args, Ret> {
++    Imported(unsafe extern "C" fn(arg: Args) -> Ret),
++    Preloaded(fn(Args) -> Ret),
++}
++
+ impl<Args, Ret> LazyLoader<Args, Ret> {
+     /// Create a new lazy loader from a lazy imported function and a LazySplitLoader
+     ///
+@@ -83,20 +94,22 @@
+         imported: unsafe extern "C" fn(arg: Args) -> Ret,
+         key: &'static LocalKey<LazySplitLoader>,
+     ) -> Self {
+-        Self { imported, key }
++        // CodeBrix change: the kind of function is kept with it.
++        Self {
++            function: LoaderFunction::Imported(imported),
++            key,
++        }
+     }
+ 
+     /// Create a new lazy loader that is already resolved.
+     pub const fn preloaded(f: fn(Args) -> Ret) -> Self {
+-        let imported =
+-            unsafe { std::mem::transmute::<fn(Args) -> Ret, unsafe extern "C" fn(Args) -> Ret>(f) };
+-
+         thread_local! {
+             static LAZY: LazySplitLoader = LazySplitLoader::preloaded();
+         };
+ 
++        // CodeBrix change: kept as the Rust function it is, not made a C one.
+         Self {
+-            imported,
++            function: LoaderFunction::Preloaded(f),
+             key: &LAZY,
+         }
+     }
+@@ -112,7 +125,11 @@
+             return Err(SplitLoaderError::FailedToLoad);
+         };
+ 
+-        Ok(unsafe { (self.imported)(args) })
++        // CodeBrix change: each kind of function is called in its own calling convention.
++        Ok(match self.function {
++            LoaderFunction::Imported(imported) => unsafe { imported(args) },
++            LoaderFunction::Preloaded(function) => function(args),
++        })
+     }
+ }
+ 

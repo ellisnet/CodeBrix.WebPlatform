@@ -1,0 +1,129 @@
+diff -ruN a/src/attach/mod.rs b/src/attach/mod.rs
+--- a/src/attach/mod.rs
++++ b/src/attach/mod.rs
+@@ -26,6 +26,10 @@
+ pub(crate) mod head;
+ // CodeBrix change: the application's page drawn afresh in place.
+ mod redraw;
++// CodeBrix change: the attach itself.
++mod start;
++
++pub(crate) use start::run;
+ 
+ use std::cell::{Cell, RefCell};
+ 
+diff -ruN a/src/attach/start.rs b/src/attach/start.rs
+--- a/src/attach/start.rs
++++ b/src/attach/start.rs
+@@ -0,0 +1,91 @@
++// CodeBrix change: this file is new: the attach itself, from the first draw to the last hook.
++
++use dioxus_core::VirtualDom;
++use wasm_bindgen::JsCast;
++use web_sys::Element;
++
++use super::settle::{settle, Settled, LONG_LOOK, LOOK};
++use super::{bind, check, head, hooks, redraw, Outcome, Phase, ATTRIBUTE, PHASE};
++use crate::dom::WebsysDom;
++
++/// Attaches the application to the page that arrived with its HTML. False when it did not arrive
++/// so: then nothing has happened, and the application is still to be drawn.
++pub(crate) async fn run(virtual_dom: &mut VirtualDom, dom: &mut WebsysDom) -> bool {
++    let arrived = dom.root.dyn_ref::<Element>().and_then(|root| {
++        let mark = root.get_attribute(ATTRIBUTE)?;
++        Some((root.clone(), mark))
++    });
++    let Some((root, mark)) = arrived else {
++        PHASE.with(|phase| phase.set(Phase::Over));
++        return false;
++    };
++    PHASE.with(|phase| phase.set(Phase::Attaching));
++
++    dom.skip_mutations = true;
++    virtual_dom.rebuild(dom);
++    let mut settled = settle(virtual_dom, dom, LOOK).await;
++    if settled == Settled::StillWaiting && !fits(virtual_dom, &root, &mark) {
++        // The page on screen is whole and can be read, and its links are ordinary links. The
++        // application's own is not finished: drawn in its place now, it would take away what the
++        // visitor is reading, and on a slow connection only to bring it back a little later.
++        web_sys::console::warn_1(
++            &"The application is not attached to this page yet: it is still waiting for an answer \
++              or for a piece of its code. The page stays as it arrived until that is there."
++                .into(),
++        );
++        while settled == Settled::StillWaiting && !fits(virtual_dom, &root, &mark) {
++            settled = settle(virtual_dom, dom, LONG_LOOK).await;
++        }
++    }
++
++    let Some(places) = bind::Places::of(virtual_dom) else {
++        // A part of the application's page has no node of its own, so nothing can be bound: not to
++        // the page that arrived, and not to one drawn afresh. An application that ran on would
++        // change nodes that are not there, so it stops here, for good.
++        web_sys::console::error_1(
++            &"The application could not be attached to this page, and has been stopped: a part of \
++              what it draws was not there when it came to rest. The page stays readable as it \
++              arrived, and its links are ordinary links. Do not prerender this page."
++                .into(),
++        );
++        return std::future::pending().await;
++    };
++
++    let outcome = match check::refusal(virtual_dom, &root, &mark, &places) {
++        None => Outcome::Attached,
++        Some(refusal) => {
++            let reason = if settled == Settled::KeepsDrawing {
++                format!("the application kept drawing and did not come to rest, and {refusal}")
++            } else {
++                refusal
++            };
++            redraw::redraw(virtual_dom, &root);
++            web_sys::console::warn_1(
++                &format!(
++                    "The page was drawn afresh in place, not attached to as it arrived: {reason}"
++                )
++                .into(),
++            );
++            Outcome::Redrawn { reason }
++        }
++    };
++    places.bind(dom);
++    let _ = root.remove_attribute(ATTRIBUTE);
++    head::forget();
++
++    PHASE.with(|phase| phase.set(Phase::Over));
++    if let Some(hooks) = hooks() {
++        (hooks.done)(&outcome);
++    }
++    // What the binding left to do: properties, and the mounted events, whose handlers are the
++    // application's own code and find it attached.
++    dom.flush_edits();
++    true
++}
++
++/// Whether the page the application has drawn so far is already the one that arrived: what it still
++/// waits for makes no difference to the page then.
++fn fits(virtual_dom: &VirtualDom, root: &Element, mark: &str) -> bool {
++    bind::Places::of(virtual_dom)
++        .is_some_and(|places| check::refusal(virtual_dom, root, mark, &places).is_none())
++}
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -82,7 +82,15 @@
+     let mut hydration_receiver: Option<futures_channel::mpsc::UnboundedReceiver<SuspenseMessage>> =
+         None;
+ 
+-    if should_hydrate {
++    // CodeBrix change: a page that arrived with its HTML is attached to, not drawn.
++    #[cfg(feature = "attach")]
++    let attached = attach::run(&mut virtual_dom, &mut websys_dom).await;
++    #[cfg(not(feature = "attach"))]
++    let attached = false;
++
++    if attached {
++        // The application is bound to its page; there is nothing to draw.
++    } else if should_hydrate {
+         // If we are hydrating, then the hotreload message might actually have a patch for us to apply.
+         // Let's wait for a moment to see if we get a hotreload message before we start hydrating.
+         // That way, the hydration will use the same functions that the server used to serialize the data.

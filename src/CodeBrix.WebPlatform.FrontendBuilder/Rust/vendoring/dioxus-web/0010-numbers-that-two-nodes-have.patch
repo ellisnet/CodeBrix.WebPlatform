@@ -1,0 +1,728 @@
+diff -ruN a/src/attach/bind.rs b/src/attach/bind.rs
+--- a/src/attach/bind.rs
++++ b/src/attach/bind.rs
+@@ -7,11 +7,22 @@
+ use wasm_bindgen::JsCast;
+ use web_sys::{Element, HtmlSelectElement, HtmlTextAreaElement};
+ 
++// CodeBrix change: for a number that two nodes have (`settle_shared`).
++use dioxus_interpreter_js::minimal_bindings;
++use js_sys::Reflect;
++use wasm_bindgen::JsValue;
++
++use super::drawn::{Drawn, Kind, Shared};
+ use crate::dom::WebsysDom;
+ 
++/// Bound to nothing: the table's index that no node of an application ever has.
++const NOBODY: u32 = u32::MAX;
++
+ /// An attribute that has to be set on its element once more, the way an ordinary draw sets it
+ /// ([`is_set_again`]).
+ struct Property {
++    // CodeBrix change: which place it belongs to, for a number that two nodes have.
++    place: usize,
+     id: ElementId,
+     name: &'static str,
+     namespace: Option<&'static str>,
+@@ -25,8 +36,9 @@
+ /// step with `Renderer::render_template` of dioxus-ssr, which writes the numbers.
+ #[derive(Default)]
+ pub(super) struct Places {
+-    /// The application's number of each node.
+-    ids: Vec<u32>,
++    // CodeBrix change: with what each node is, for a number that two nodes have.
++    /// The application's number of each node, and what the node is.
++    nodes: Vec<(u32, Kind)>,
+     /// How many of them are elements.
+     pub(super) elements: u32,
+     /// How many are texts. The renderer stands a comment before each and one behind it.
+@@ -35,7 +47,8 @@
+     pub(super) placeholders: u32,
+     /// The elements that want to hear that they are there.
+     #[cfg_attr(not(feature = "mounted"), allow(dead_code))]
+-    mounted: Vec<ElementId>,
++    // CodeBrix change: with its place, for a number that two nodes have.
++    mounted: Vec<(usize, ElementId)>,
+     properties: Vec<Property>,
+     /// Whether a field of a form has a content that HTML has other words for ([`fill_fields`]).
+     fields: bool,
+@@ -71,6 +84,8 @@
+                 ..
+             } => {
+                 let mut own_id = root_id;
++                // CodeBrix change: the place of this element, if it has a number.
++                let place = self.nodes.len();
+                 for attr in *attrs {
+                     let index = match attr {
+                         // Its element may have no number.
+@@ -86,12 +101,15 @@
+                     for attribute in &*vnode.dynamic_attrs[*index] {
+                         if matches!(attribute.value, AttributeValue::Listener(_)) {
+                             if attribute.name == "onmounted" {
+-                                self.mounted.push(id);
++                                // CodeBrix change: with its place.
++                                self.mounted.push((place, id));
+                             }
+                         } else if is_set_again(tag, attribute.name, attribute.namespace)
+                             && is_plain(&attribute.value)
+                         {
+                             self.properties.push(Property {
++                                // CodeBrix change: its place.
++                                place,
+                                 id,
+                                 name: attribute.name,
+                                 namespace: attribute.namespace,
+@@ -102,7 +120,8 @@
+                     }
+                 }
+                 if let Some(id) = own_id {
+-                    self.ids.push(id.0 as u32);
++                    // CodeBrix change: with what it is.
++                    self.nodes.push((id.0 as u32, Kind::Element));
+                     self.elements += 1;
+                 }
+                 for child in *children {
+@@ -111,19 +130,22 @@
+             }
+             TemplateNode::Text { .. } => {
+                 if let Some(id) = root_id {
+-                    self.ids.push(id.0 as u32);
++                    // CodeBrix change: with what it is.
++                    self.nodes.push((id.0 as u32, Kind::Text));
+                     self.texts += 1;
+                 }
+             }
+             TemplateNode::Dynamic { id: index } => match &vnode.dynamic_nodes[*index] {
+                 DynamicNode::Text(_) => {
+                     let id = vnode.mounted_dynamic_node(*index, dom)?;
+-                    self.ids.push(id.0 as u32);
++                    // CodeBrix change: with what it is.
++                    self.nodes.push((id.0 as u32, Kind::Text));
+                     self.texts += 1;
+                 }
+                 DynamicNode::Placeholder(_) => {
+                     let id = vnode.mounted_dynamic_node(*index, dom)?;
+-                    self.ids.push(id.0 as u32);
++                    // CodeBrix change: with what it is.
++                    self.nodes.push((id.0 as u32, Kind::Placeholder));
+                     self.placeholders += 1;
+                 }
+                 DynamicNode::Component(component) => {
+@@ -143,17 +165,36 @@
+     /// Binds the application to the page in the root element, which holds its page as Dioxus's HTML
+     /// renderer writes it, with the interpreter's own routine. The properties and the mounted
+     /// events are queued; [`WebsysDom::flush_edits`] carries them out.
+-    pub(super) fn bind(self, dom: &mut WebsysDom) {
++    // CodeBrix change: `suspended`: whether a part of the application is behind a fallback.
++    pub(super) fn bind(self, dom: &mut WebsysDom, suspended: bool) {
+         let root = dom.root.clone();
++        // CodeBrix change: the numbers that two nodes have, and who keeps each.
++        let drawn = std::mem::take(&mut dom.drawn);
++        let shared = drawn.shared(&self.nodes);
++        let ids = numbers_to_bind(&self.nodes, &shared);
+         // A browser's parser may make several nodes of one very long text (some begin another after
+         // 65,536 characters), and the interpreter's routine takes what follows the first of them
+         // for the mark behind the text, and removes it. This makes one node of them again.
+         root.normalize();
+-        dom.interpreter.base().hydrate(self.ids, vec![root.clone()]);
++        // CodeBrix change: a number that two nodes have goes to the one an ordinary draw leaves it with.
++        dom.interpreter.base().hydrate(ids, vec![root.clone()]);
++        settle_shared(dom, &self.nodes, &shared);
++        if suspended {
++            stand_ins_for(dom, drawn.gone(&self.nodes));
++        }
++        // CodeBrix change: a place that does not keep its number cannot be reached by it.
++        let lost = |place: usize| shared.iter().any(|one| one.others.contains(&place));
+         if let (true, Some(root)) = (self.fields, root.dyn_ref::<Element>()) {
+             fill_fields(root);
+         }
+         for property in self.properties {
++            // CodeBrix change: by its place then.
++            if lost(property.place) {
++                if let Some(element) = element_at(&root, property.place) {
++                    set_on(element, property);
++                }
++                continue;
++            }
+             dom.set_attribute(
+                 property.name,
+                 property.namespace,
+@@ -162,12 +203,98 @@
+             );
+         }
+         #[cfg(feature = "mounted")]
+-        for id in self.mounted {
++        // CodeBrix change: the event of a place that lost its number would reach the other one's handler.
++        for (_, id) in self.mounted.into_iter().filter(|(place, _)| !lost(*place)) {
+             dom.send_mount_event(id);
+         }
+     }
+ }
+ 
++// CodeBrix change: new, from here to the end of `set_on`: a number that two nodes have.
++//
++// Dioxus's core can give two nodes of a page one number, when a suspense boundary goes behind its
++// fallback again and comes back. Everything that is written later for the one or the other carries
++// that number, and reaches the node the interpreter's table holds. In an ordinary draw that is the
++// node that got the number last; a binding in the order of the page would often leave it with the
++// other one. A comment for an empty place is bound after every element, so an element would lose its
++// number to it, and the first attribute set on the element would stop the application.
++
++/// The numbers as the interpreter's `hydrate` gets them, which binds the elements in the order of
++/// the page and then the texts and empty places: only what is to keep a shared number has it among
++/// the latter. An element always has its own, because its listeners are registered under it.
++fn numbers_to_bind(nodes: &[(u32, Kind)], shared: &[Shared]) -> Vec<u32> {
++    let mut numbers: Vec<u32> = nodes.iter().map(|(number, _)| *number).collect();
++    for place in shared.iter().flat_map(|one| &one.others) {
++        if nodes[*place].1 != Kind::Element {
++            numbers[*place] = NOBODY;
++        }
++    }
++    numbers
++}
++
++/// Gives every shared number that an element keeps to that element, when another element behind it
++/// on the page has the number too, and so was bound last.
++fn settle_shared(dom: &WebsysDom, nodes: &[(u32, Kind)], shared: &[Shared]) {
++    for one in shared {
++        let bound_later = |place: &usize| *place > one.keeps && nodes[*place].1 == Kind::Element;
++        if nodes[one.keeps].1 == Kind::Element && one.others.iter().any(bound_later) {
++            if let Some(element) = element_at(&dom.root, one.keeps) {
++                put_into_table(dom, one.number, &element);
++            }
++        }
++    }
++}
++
++/// Fills the interpreter's table where an ordinary draw has a node that is not on the page any more:
++/// Dioxus's core goes on writing for some of what is behind a fallback, and a number without a node
++/// would stop the application. The nodes are empty and never shown.
++fn stand_ins_for(dom: &WebsysDom, gone: Vec<(u32, Kind)>) {
++    for (number, kind) in gone {
++        let node: web_sys::Node = match kind {
++            Kind::Element => match dom.document.create_element("div") {
++                Ok(element) => element.into(),
++                Err(_) => continue,
++            },
++            Kind::Text => dom.document.create_text_node("").into(),
++            Kind::Placeholder => dom.document.create_comment("").into(),
++        };
++        put_into_table(dom, number, &node);
++    }
++}
++
++/// Writes one entry of the interpreter's table of nodes.
++fn put_into_table(dom: &WebsysDom, number: u32, node: &JsValue) {
++    let interpreter: &JsValue = dom.interpreter.base().as_ref();
++    if let Ok(table) = Reflect::get(interpreter, &JsValue::from_str("nodes")) {
++        let _ = Reflect::set_u32(&table, number, node);
++    }
++}
++
++/// The element of a place, by the mark the page's HTML has for it.
++fn element_at(root: &web_sys::Node, place: usize) -> Option<Element> {
++    let mark = "data-node-hydration";
++    let selector = format!("[{mark}=\"{place}\"],[{mark}^=\"{place},\"]");
++    let root = root.dyn_ref::<Element>()?;
++    root.query_selector(&selector).ok().flatten()
++}
++
++/// Sets an attribute on its element, not by the element's number.
++fn set_on(element: Element, property: Property) {
++    let value = match property.value {
++        AttributeValue::Text(text) => text,
++        AttributeValue::Float(number) => number.to_string(),
++        AttributeValue::Int(number) => number.to_string(),
++        AttributeValue::Bool(value) => value.to_string(),
++        _ => return,
++    };
++    minimal_bindings::setAttributeInner(
++        element.into(),
++        property.name,
++        JsValue::from_str(&value),
++        property.namespace,
++    );
++}
++
+ /// Whether an attribute that can change has to be set on the element once more, because the element
+ /// may show something else than the page's HTML says:
+ ///
+diff -ruN a/src/attach/drawn.rs b/src/attach/drawn.rs
+--- a/src/attach/drawn.rs
++++ b/src/attach/drawn.rs
+@@ -0,0 +1,311 @@
++// CodeBrix change: this file is new: which node an ordinary draw would have left each number with.
++
++//! What Dioxus writes to the page while every change is skipped, carried out on nodes that have no
++//! content: only what they are, their number, and where they stand.
++//!
++//! It answers one question. Dioxus's core can give one number to two nodes of a page (it gives the
++//! numbers of nodes behind a suspense fallback back twice). An ordinary draw goes on all the same:
++//! the interpreter's table holds, for each number, the node that got it last, and later changes
++//! reach that one. The HTML of a page and the application's tree do not say which that is; the
++//! order of the calls does. Everything here follows the interpreter (`src/ts/core.ts` and
++//! `src/unified_bindings.rs` of dioxus-interpreter-js) call by call.
++
++use dioxus_core::TemplateNode;
++use rustc_hash::{FxHashMap, FxHashSet};
++
++/// What a node is.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Kind {
++    /// An element.
++    Element,
++    /// A text.
++    Text,
++    /// The comment that marks an empty place.
++    Placeholder,
++}
++
++#[derive(Debug)]
++struct Node {
++    kind: Kind,
++    /// The number the node was given; none for a node of a template that never changes.
++    number: Option<u32>,
++    parent: Option<usize>,
++    children: Vec<usize>,
++}
++
++/// A number that more than one place of the page has.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Shared {
++    /// The number.
++    pub number: u32,
++    /// The place that keeps it: later changes to the number reach its node.
++    pub keeps: usize,
++    /// The other places that have it.
++    pub others: Vec<usize>,
++}
++
++/// The page as an ordinary draw would have made it.
++#[derive(Debug)]
++pub struct Drawn {
++    /// Every node there has ever been, the oldest first; the first is the root element.
++    nodes: Vec<Node>,
++    /// The interpreter's table: the node that was given a number last.
++    table: FxHashMap<u32, usize>,
++    /// The interpreter's stack.
++    stack: Vec<usize>,
++}
++
++impl Default for Drawn {
++    fn default() -> Self {
++        let mut drawn = Drawn {
++            nodes: Vec::new(),
++            table: FxHashMap::default(),
++            stack: Vec::new(),
++        };
++        let root = drawn.add(Kind::Element);
++        drawn.table.insert(0, root);
++        drawn
++    }
++}
++
++impl Drawn {
++    fn add(&mut self, kind: Kind) -> usize {
++        self.nodes.push(Node {
++            kind,
++            number: None,
++            parent: None,
++            children: Vec::new(),
++        });
++        self.nodes.len() - 1
++    }
++
++    fn give(&mut self, node: usize, number: u32) {
++        self.nodes[node].number = Some(number);
++        self.table.insert(number, node);
++    }
++
++    fn create(&mut self, kind: Kind, number: u32) {
++        let node = self.add(kind);
++        self.give(node, number);
++        self.stack.push(node);
++    }
++
++    /// The node of a template, with everything in it.
++    fn clone_of(&mut self, template: &TemplateNode) -> usize {
++        match template {
++            TemplateNode::Element { children, .. } => {
++                let node = self.add(Kind::Element);
++                for child in *children {
++                    let child = self.clone_of(child);
++                    self.nodes[child].parent = Some(node);
++                    self.nodes[node].children.push(child);
++                }
++                node
++            }
++            TemplateNode::Text { .. } => self.add(Kind::Text),
++            TemplateNode::Dynamic { .. } => self.add(Kind::Placeholder),
++        }
++    }
++
++    /// The last `many` nodes of the stack, taken off it.
++    fn pop(&mut self, many: usize) -> Vec<usize> {
++        self.stack.split_off(self.stack.len().saturating_sub(many))
++    }
++
++    /// The node at `path` under the last node of the stack.
++    fn child(&self, path: &[u8]) -> Option<usize> {
++        path.iter().try_fold(*self.stack.last()?, |node, index| {
++            self.nodes[node].children.get(*index as usize).copied()
++        })
++    }
++
++    /// Takes a node away from where it stands, and says where that was.
++    fn detach(&mut self, node: usize) -> Option<(usize, usize)> {
++        let parent = self.nodes[node].parent.take()?;
++        let siblings = &mut self.nodes[parent].children;
++        let index = siblings.iter().position(|sibling| *sibling == node)?;
++        siblings.remove(index);
++        Some((parent, index))
++    }
++
++    fn append(&mut self, parent: usize, nodes: Vec<usize>) {
++        for node in nodes {
++            self.detach(node);
++            self.nodes[node].parent = Some(parent);
++            self.nodes[parent].children.push(node);
++        }
++    }
++
++    /// Puts nodes before or behind another. As in a browser nothing happens beside a node that
++    /// stands nowhere.
++    fn insert(&mut self, beside: usize, behind: bool, nodes: Vec<usize>) {
++        let Some(parent) = self.nodes[beside].parent else {
++            return;
++        };
++        for node in &nodes {
++            if *node != beside {
++                self.detach(*node);
++            }
++        }
++        let siblings = &self.nodes[parent].children;
++        let at = siblings.iter().position(|sibling| *sibling == beside);
++        let mut at = at.unwrap_or(siblings.len()) + usize::from(behind);
++        for node in nodes.into_iter().filter(|node| *node != beside) {
++            self.nodes[node].parent = Some(parent);
++            self.nodes[parent].children.insert(at, node);
++            at += 1;
++        }
++    }
++
++    /// `WriteMutations::append_children`
++    pub fn append_children(&mut self, number: u32, many: usize) {
++        let nodes = self.pop(many);
++        if let Some(parent) = self.table.get(&number) {
++            self.append(*parent, nodes);
++        }
++    }
++
++    /// `WriteMutations::assign_node_id`
++    pub fn assign_node_id(&mut self, path: &[u8], number: u32) {
++        if let Some(node) = self.child(path) {
++            self.give(node, number);
++        }
++    }
++
++    /// `WriteMutations::create_placeholder`
++    pub fn create_placeholder(&mut self, number: u32) {
++        self.create(Kind::Placeholder, number);
++    }
++
++    /// `WriteMutations::create_text_node`
++    pub fn create_text_node(&mut self, number: u32) {
++        self.create(Kind::Text, number);
++    }
++
++    /// `WriteMutations::load_template`, with the first node of the template that is loaded.
++    pub fn load_template(&mut self, root: &TemplateNode, number: u32) {
++        let node = self.clone_of(root);
++        self.give(node, number);
++        self.stack.push(node);
++    }
++
++    /// `WriteMutations::replace_node_with`
++    pub fn replace_node_with(&mut self, number: u32, many: usize) {
++        let nodes = self.pop(many);
++        if let Some(node) = self.table.get(&number).copied() {
++            self.replace(node, nodes);
++        }
++    }
++
++    /// `WriteMutations::replace_placeholder_with_nodes`
++    pub fn replace_placeholder_with_nodes(&mut self, path: &[u8], many: usize) {
++        let nodes = self.pop(many);
++        if let Some(node) = self.child(path) {
++            self.replace(node, nodes);
++        }
++    }
++
++    fn replace(&mut self, node: usize, nodes: Vec<usize>) {
++        let stays = nodes.contains(&node);
++        self.insert(node, true, nodes);
++        if !stays {
++            self.detach(node);
++        }
++    }
++
++    /// `WriteMutations::insert_nodes_after`
++    pub fn insert_nodes_after(&mut self, number: u32, many: usize) {
++        let nodes = self.pop(many);
++        if let Some(node) = self.table.get(&number).copied() {
++            self.insert(node, true, nodes);
++        }
++    }
++
++    /// `WriteMutations::insert_nodes_before`
++    pub fn insert_nodes_before(&mut self, number: u32, many: usize) {
++        let nodes = self.pop(many);
++        if let Some(node) = self.table.get(&number).copied() {
++            self.insert(node, false, nodes);
++        }
++    }
++
++    /// `WriteMutations::remove_node`. The table keeps the node, as the interpreter's does.
++    pub fn remove_node(&mut self, number: u32) {
++        if let Some(node) = self.table.get(&number).copied() {
++            self.detach(node);
++        }
++    }
++
++    /// `WriteMutations::push_root`
++    pub fn push_root(&mut self, number: u32) {
++        if let Some(node) = self.table.get(&number).copied() {
++            self.stack.push(node);
++        }
++    }
++
++    /// The numbers that more than one of `places` has, and which place of each keeps it. The places
++    /// are those of the application's page in the order of the document, each with its number.
++    pub fn shared(&self, places: &[(u32, Kind)]) -> Vec<Shared> {
++        let mut holders: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
++        for (place, (number, _)) in places.iter().enumerate() {
++            holders.entry(*number).or_default().push(place);
++        }
++        holders.retain(|_, places| places.len() > 1);
++        if holders.is_empty() {
++            return Vec::new();
++        }
++
++        let mut nodes: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
++        self.in_order(0, &mut |number, node| {
++            if holders.contains_key(&number) {
++                nodes.entry(number).or_default().push(node);
++            }
++        });
++        let mut shared = Vec::new();
++        for (number, mut holders) in holders {
++            let nodes = nodes.remove(&number).unwrap_or_default();
++            let last = self.table.get(&number).copied();
++            let kind = |place: &usize| places[*place].1;
++            let kinds = nodes.iter().map(|node| self.nodes[*node].kind);
++            let keeps = if kinds.eq(holders.iter().map(kind)) {
++                // The places are these nodes, in this order. The node that has the number is one of
++                // them, or gone since: then the youngest has it.
++                let node = nodes.iter().position(|node| Some(*node) == last);
++                node.or_else(|| (0..nodes.len()).max_by_key(|index| nodes[*index]))
++            } else {
++                // Changes that reached the wrong node have made an ordinary draw another page than
++                // the application's own. What the node is tells the most then.
++                let wanted = last.map(|node| self.nodes[node].kind);
++                holders.iter().rposition(|place| Some(kind(place)) == wanted)
++            };
++            let keeps = holders.remove(keeps.unwrap_or(holders.len() - 1));
++            shared.push(Shared {
++                number,
++                keeps,
++                others: holders,
++            });
++        }
++        shared
++    }
++
++    /// The numbers the table holds that none of `places` has, each with what its node is. The nodes
++    /// are not on the page; Dioxus's core goes on changing some of them while they are behind a
++    /// fallback, and in an ordinary draw the table still has them.
++    pub fn gone(&self, places: &[(u32, Kind)]) -> Vec<(u32, Kind)> {
++        let on_page: FxHashSet<u32> = places.iter().map(|(number, _)| *number).collect();
++        let table = self.table.iter().filter(|(number, _)| **number != 0);
++        let gone = table.filter(|(number, _)| !on_page.contains(number));
++        gone.map(|(number, node)| (*number, self.nodes[*node].kind))
++            .collect()
++    }
++
++    /// Every numbered node under `node`, in the order of the document.
++    fn in_order(&self, node: usize, each: &mut impl FnMut(u32, usize)) {
++        for child in &self.nodes[node].children {
++            if let Some(number) = self.nodes[*child].number {
++                each(number, *child);
++            }
++            self.in_order(*child, each);
++        }
++    }
++}
+diff -ruN a/src/attach/mod.rs b/src/attach/mod.rs
+--- a/src/attach/mod.rs
++++ b/src/attach/mod.rs
+@@ -20,6 +20,10 @@
+ mod settle;
+ // CodeBrix change: the places of the application's page, and their binding.
+ mod bind;
++// CodeBrix change: which node an ordinary draw would have left each number with. Public for its test,
++// which runs on the build machine; not for applications.
++#[doc(hidden)]
++pub mod drawn;
+ // CodeBrix change: whether the page that arrived is the application's own.
+ mod check;
+ // CodeBrix change: the head elements asked for while attaching.
+diff -ruN a/src/attach/start.rs b/src/attach/start.rs
+--- a/src/attach/start.rs
++++ b/src/attach/start.rs
+@@ -69,7 +69,8 @@
+             Outcome::Redrawn { reason }
+         }
+     };
+-    places.bind(dom);
++    // CodeBrix change: whether something is behind a fallback, which the binding has to know.
++    places.bind(dom, virtual_dom.suspended_tasks_remaining());
+     let _ = root.remove_attribute(ATTRIBUTE);
+     head::forget();
+ 
+diff -ruN a/src/dom.rs b/src/dom.rs
+--- a/src/dom.rs
++++ b/src/dom.rs
+@@ -49,6 +49,10 @@
+     #[cfg(any(feature = "hydrate", feature = "attach"))]
+     pub(crate) skip_mutations: bool,
+ 
++    // CodeBrix change: what the changes that are skipped would have done, for the binding.
++    #[cfg(feature = "attach")]
++    pub(crate) drawn: crate::attach::drawn::Drawn,
++
+     #[cfg(feature = "hydrate")]
+     pub(crate) suspense_hydration_ids: crate::hydration::SuspenseHydrationIds,
+ }
+@@ -139,6 +143,9 @@
+             // CodeBrix change: also for the attach mode.
+             #[cfg(any(feature = "hydrate", feature = "attach"))]
+             skip_mutations: false,
++            // CodeBrix change: what the changes that are skipped would have done.
++            #[cfg(feature = "attach")]
++            drawn: Default::default(),
+             #[cfg(feature = "hydrate")]
+             suspense_hydration_ids: Default::default(),
+         }
+diff -ruN a/src/mutations.rs b/src/mutations.rs
+--- a/src/mutations.rs
++++ b/src/mutations.rs
+@@ -97,6 +97,9 @@
+ impl WriteMutations for WebsysDom {
+     fn append_children(&mut self, id: ElementId, m: usize) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.append_children(id.0 as u32, m);
+             return;
+         }
+         self.interpreter.append_children(id.0 as u32, m as u16)
+@@ -104,6 +107,9 @@
+ 
+     fn assign_node_id(&mut self, path: &'static [u8], id: ElementId) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.assign_node_id(path, id.0 as u32);
+             return;
+         }
+         self.interpreter
+@@ -112,6 +118,9 @@
+ 
+     fn create_placeholder(&mut self, id: ElementId) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.create_placeholder(id.0 as u32);
+             return;
+         }
+         self.interpreter.create_placeholder(id.0 as u32)
+@@ -119,6 +128,9 @@
+ 
+     fn create_text_node(&mut self, value: &str, id: ElementId) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.create_text_node(id.0 as u32);
+             return;
+         }
+         self.interpreter.create_text_node(value, id.0 as u32)
+@@ -126,6 +138,9 @@
+ 
+     fn load_template(&mut self, template: Template, index: usize, id: ElementId) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.load_template(&template.roots[index], id.0 as u32);
+             return;
+         }
+         let tmpl_id = self.templates.get(&template).cloned().unwrap_or_else(|| {
+@@ -145,6 +160,9 @@
+ 
+     fn replace_node_with(&mut self, id: ElementId, m: usize) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.replace_node_with(id.0 as u32, m);
+             return;
+         }
+         self.interpreter.replace_with(id.0 as u32, m as u16)
+@@ -152,6 +170,9 @@
+ 
+     fn replace_placeholder_with_nodes(&mut self, path: &'static [u8], m: usize) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.replace_placeholder_with_nodes(path, m);
+             return;
+         }
+         self.interpreter
+@@ -160,6 +181,9 @@
+ 
+     fn insert_nodes_after(&mut self, id: ElementId, m: usize) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.insert_nodes_after(id.0 as u32, m);
+             return;
+         }
+         self.interpreter.insert_after(id.0 as u32, m as u16)
+@@ -167,6 +191,9 @@
+ 
+     fn insert_nodes_before(&mut self, id: ElementId, m: usize) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.insert_nodes_before(id.0 as u32, m);
+             return;
+         }
+         self.interpreter.insert_before(id.0 as u32, m as u16)
+@@ -249,6 +276,9 @@
+ 
+     fn remove_node(&mut self, id: ElementId) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.remove_node(id.0 as u32);
+             return;
+         }
+         self.interpreter.remove(id.0 as u32)
+@@ -256,6 +286,9 @@
+ 
+     fn push_root(&mut self, id: ElementId) {
+         if self.skip_mutations() {
++            // CodeBrix change: the attach mode keeps account of what is skipped.
++            #[cfg(feature = "attach")]
++            self.drawn.push_root(id.0 as u32);
+             return;
+         }
+         self.interpreter.push_root(id.0 as u32)

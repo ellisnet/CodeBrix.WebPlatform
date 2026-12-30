@@ -25,10 +25,25 @@ public sealed class PlatformBackendOptions
     /// Serve the frontend applications from the built frontend (<c>frontend-built/</c> in the
     /// content root, <see cref="BuiltFrontend.FolderName"/>), with their single-page-app
     /// fallbacks, and the developer's own files from the web root (<c>wwwroot/</c>, when it
-    /// exists). The frontend manifest, the built frontend's <c>.gitignore</c> and the offline
-    /// file are never served. Default true.
+    /// exists). A page the frontend build prerendered is answered with its own document in place
+    /// of the application's <c>index.html</c>. The frontend manifest, the built frontend's
+    /// <c>.gitignore</c>, the prerendered documents under their own names and the offline file
+    /// are never served. Default true.
     /// </summary>
     public bool ServeFrontendApplications { get; set; } = true;
+
+    /// <summary>
+    /// Answer an address that only the top-level catch-all route of an application takes
+    /// (<c>#[route("/:..segments")]</c>, the "page not found" page a route enum usually ends in)
+    /// with the status 404, and the application's <c>index.html</c> as the body, so that the
+    /// application still starts and shows that page. Off: such an address is answered 200, for an
+    /// application whose catch-all route is a page of its own (a wiki). It holds for every
+    /// application whose route table the frontend build recorded; an application without one is
+    /// always answered 200. An address no route takes is answered 404 whatever this says, and a
+    /// catch-all route below a fixed address (<c>/docs/:..path</c>) is a route like any other.
+    /// Default true.
+    /// </summary>
+    public bool TreatCatchAllRouteAsNotFound { get; set; } = true;
 
     /// <summary>
     /// Which file is served when an address names a file in both <c>frontend-built/</c> and
@@ -61,9 +76,10 @@ public sealed class PlatformBackendOptions
     /// <summary>
     /// The <c>Cache-Control</c> sent with every other file: the built frontend's files whose
     /// names carry no content hash (each application's <c>index.html</c>, by its address or
-    /// through its fallback, included) and every file of <c>wwwroot/</c>, whatever its name.
-    /// Default <see cref="DefaultUnhashedFileCacheControl"/> (the browser may keep the file but
-    /// asks each time whether it changed). Null or blank sends no header. It must be one line.
+    /// through its fallback, and the prerendered pages included) and every file of
+    /// <c>wwwroot/</c>, whatever its name. Default <see cref="DefaultUnhashedFileCacheControl"/>
+    /// (the browser may keep the file but asks each time whether it changed). Null or blank sends
+    /// no header. It must be one line.
     /// </summary>
     public string UnhashedFileCacheControl { get; set; } = DefaultUnhashedFileCacheControl;
 

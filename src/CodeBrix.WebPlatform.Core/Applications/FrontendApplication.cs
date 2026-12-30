@@ -128,6 +128,13 @@ public sealed class FrontendApplication : IEquatable<FrontendApplication>
         return null;
     }
 
+    /// <summary>
+    /// Whether the first segment of an address is one the platform keeps for itself, so that no
+    /// application's page is there (<c>/api</c> in any case, as the backend answers it).
+    /// </summary>
+    internal static bool IsPlatformSegment(string segment)
+        => Array.Exists(Reserved, r => string.Equals(r, segment, StringComparison.OrdinalIgnoreCase));
+
     /// <inheritdoc />
     public bool Equals(FrontendApplication other)
         => other != null && IsDefault == other.IsDefault && string.Equals(Name, other.Name, StringComparison.Ordinal);

@@ -1,13 +1,24 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.Core.PreRendering;
+using CodeBrix.WebPlatform.Core.Routes;
 using CodeBrix.WebPlatform.FrontendBuilder.Applications;
 using CodeBrix.WebPlatform.FrontendBuilder.Internal;
+using CodeBrix.WebPlatform.FrontendBuilder.PreRendering;
+using CodeBrix.WebPlatform.FrontendBuilder.Routes;
 using CodeBrix.WebPlatform.FrontendBuilder.Sizes;
+using CodeBrix.WebPlatform.FrontendBuilder.SiteFiles;
 using CodeBrix.WebPlatform.FrontendBuilder.Tests.Helpers;
 using CodeBrix.WebPlatform.FrontendBuilder.Tools;
 using SilverAssertions;
@@ -21,10 +32,11 @@ namespace CodeBrix.WebPlatform.FrontendBuilder.Tests;
 /// project folder. OPT-IN: dx compiles Dioxus for WebAssembly (minutes), so the tests run only
 /// when the environment variable <see cref="OptInVariable"/> is "1"; otherwise they are skipped
 /// with the reason. The builds are made once for the class (<see cref="BuiltFrontendFixture"/>,
-/// and <see cref="SplitFrontendFixture"/> for bundle splitting). <see cref="DxFolderVariable"/>
+/// <see cref="SplitFrontendFixture"/> for bundle splitting, and <see cref="RouteTableFixture"/>,
+/// release builds, for the route table, and <see cref="PreRenderFixture"/> for prerendered pages). <see cref="DxFolderVariable"/>
 /// names another folder with dx and wasm-bindgen to build with, for a dx not yet adopted.
 /// </summary>
-public class PlatformFrontendDxBuildTests : IClassFixture<PlatformFrontendDxBuildTests.BuiltFrontendFixture>, IClassFixture<PlatformFrontendDxBuildTests.SplitFrontendFixture>
+public class PlatformFrontendDxBuildTests : IClassFixture<PlatformFrontendDxBuildTests.BuiltFrontendFixture>, IClassFixture<PlatformFrontendDxBuildTests.SplitFrontendFixture>, IClassFixture<PlatformFrontendDxBuildTests.RouteTableFixture>, IClassFixture<PlatformFrontendDxBuildTests.PreRenderFixture>
 {
     /// <summary>The variable that switches these tests on.</summary>
     public const string OptInVariable = "CODEBRIX_WEBPLATFORM_DX_BUILD_TESTS";
@@ -39,10 +51,40 @@ public class PlatformFrontendDxBuildTests : IClassFixture<PlatformFrontendDxBuil
 
     private readonly SplitFrontendFixture _split;
 
-    public PlatformFrontendDxBuildTests(BuiltFrontendFixture built, SplitFrontendFixture split)
+    private readonly RouteTableFixture _routes;
+
+    private readonly PreRenderFixture _pages;
+
+    public PlatformFrontendDxBuildTests(BuiltFrontendFixture built, SplitFrontendFixture split, RouteTableFixture routes, PreRenderFixture pages)
     {
         _built = built;
         _split = split;
+        _routes = routes;
+        _pages = pages;
+    }
+
+    private void SkipUnlessRoutesBuilt()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable(OptInVariable) == "1", $"A real dx build takes minutes; set {OptInVariable}=1 to run it.");
+        Assert.SkipWhen(_routes.SkipReason != null, _routes.SkipReason ?? string.Empty);
+        if (_routes.Failure != null)
+        {
+            throw new InvalidOperationException("The build failed: " + _routes.Failure.Message, _routes.Failure);
+        }
+    }
+
+    private void SkipUnlessPreRendered()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable(OptInVariable) == "1", $"Set {OptInVariable}=1 to build a frontend with dx (minutes).");
+        if (_pages.SkipReason != null)
+        {
+            Assert.Skip(_pages.SkipReason);
+        }
+
+        if (_pages.Failure != null)
+        {
+            throw new InvalidOperationException("The build failed: " + _pages.Failure.Message, _pages.Failure);
+        }
     }
 
     private void SkipUnlessSplitBuilt()
@@ -269,10 +311,226 @@ public class PlatformFrontendDxBuildTests : IClassFixture<PlatformFrontendDxBuil
         pieces.Should().Equal("first", "lazy_LazyAlpha", "lazy_LazyBeta", "second", "third");
     }
 
+    [Fact]
+    public void a_release_build_reads_the_route_table_from_cargos_output()
+    {
+        SkipUnlessRoutesBuilt();
+
+        //Act
+        var table = CompiledRouteTable.Read(CompiledRouteTable.GetPath(_routes.Folder.Combine("frontend/target"), "dx-route-test"), "the frontend");
+
+        //Assert
+        table.SignedInAreas.Select(a => a.Text).Should().Equal("/app", "/shop/account");
+        table.PreRenderOffAreas.Select(a => a.Text).Should().Equal("/lab");
+        table.Routes.Select(r => $"{r} {(r.IsRedirect ? "redirect" : r.Robots)}{(r.IsListed ? " listed" : string.Empty)}{(r.IsPreRendered ? " prerendered" : string.Empty)}").Should().Equal(
+            "/ (Route::Home) None listed prerendered",
+            "/sign-in (Route::SignIn) None prerendered",
+            "/app/help (Route::Help) AllowPage listed",
+            "/app (Route::Dashboard) DisallowArea",
+            "/search (Route::Search) DisallowPage",
+            "/our-home (Route::OurHome) None listed",
+            "/lab/:experiment (Route::Lab) None listed",
+            "/sources (Route::Sources) None listed prerendered",
+            "/sources/:id (Route::Source) None listed prerendered",
+            "/shop (ShopRoute::ShopHome) None listed prerendered",
+            "/shop/account (ShopRoute::Account) DisallowArea",
+            "/shop/:item (ShopRoute::Item) None listed prerendered",
+            "/old (Route::NotFound) redirect",
+            "/:..segments (Route::NotFound) None");
+    }
+
+    [Fact]
+    public void a_release_build_records_the_route_table_in_the_manifest_when_a_feature_needs_it_and_a_debug_build_does_not()
+    {
+        SkipUnlessRoutesBuilt();
+
+        //Act
+        var expected = CompiledRouteTable.Read(CompiledRouteTable.GetPath(_routes.Folder.Combine("frontend/target"), "dx-route-test"), "the frontend");
+        var recorded = new FrontendApplicationSet(FrontendApplicationSet.SingleDefault, new Dictionary<string, FrontendRouteTable> { ["app"] = expected });
+
+        //Assert
+        File.ReadAllText(_routes.Result.ManifestFile).Should().Be(FrontendManifestWriter.Create(recorded));
+        File.ReadAllText(_routes.Split.ManifestFile).Should().Be(FrontendManifestWriter.Create(
+            new FrontendApplicationSet(FrontendApplicationSet.FromNames(new[] { null, "sales" }), new Dictionary<string, FrontendRouteTable> { ["app"] = expected, ["sales"] = RouteTableFixture.SalesTable })), "a build of one application keeps the other's table");
+        File.ReadAllText(_routes.Without.ManifestFile).Should().Be(FrontendManifestWriter.Create(FrontendApplicationSet.SingleDefault));
+    }
+
+    [Fact]
+    public void a_release_build_with_a_sitemap_lists_the_pages_of_the_compiled_routes_and_of_the_backends_class()
+    {
+        SkipUnlessRoutesBuilt();
+
+        //Assert
+        _routes.SplitPages.Should().Equal("/ /app/help /our-home /sources /shop /sources/first /sources/second", string.Empty);
+        _routes.SplitOutput.ToString().Should().Contain("  the root application: 7 for the sitemap.").And.Contain("  the frontend application 'sales': 0 for the sitemap.")
+            .And.Contain("  '/lab/:experiment' (Route::Lab) of the root application").And.Contain("  '/orders/:id' (Route::Order) of the frontend application 'sales'");
+    }
+
+    [Fact]
+    public void a_release_build_writes_robots_txt_and_the_sitemap_and_a_debug_build_removes_them()
+    {
+        SkipUnlessRoutesBuilt();
+
+        //Arrange
+        var built = _routes.Result.BuiltFrontendDirectory;
+
+        //Act
+        var files = _routes.Result.SiteFiles;
+        var addresses = XDocument.Load(Path.Combine(built, "sitemap-app.xml")).Root.Elements().Select(e => e.Value);
+
+        //Assert
+        File.ReadAllText(Path.Combine(built, "robots.txt")).Should().Be($"""
+            # {SiteFileNames.Mark}
+            # Everything is allowed that no line below disallows. The longest line that fits an address counts; the longest are first.
+            User-agent: *
+            Disallow: /shop/account$
+            Disallow: /shop/account/
+            Disallow: /shop/account?
+            Allow: /app/help/$
+            Allow: /app/help/?
+            Allow: /app/help$
+            Allow: /app/help?
+            Disallow: /search/$
+            Disallow: /search/?
+            Disallow: /search$
+            Disallow: /search?
+            Disallow: /app$
+            Disallow: /app/
+            Disallow: /app?
+
+            Sitemap: https://www.example.com/sitemap.xml
+
+            """);
+        XDocument.Load(Path.Combine(built, "sitemap.xml")).Root.Elements().Select(e => e.Value).Should().Equal("https://www.example.com/sitemap-app.xml");
+        addresses.Should().Equal(new[] { "/", "/app/help", "/our-home", "/sources", "/shop" }.Select(a => "https://www.example.com" + a));
+        files.Sitemaps.Single().AddressCount.Should().Be(5);
+        files.Compression.Files.Select(f => f.Path).Should().Equal("robots.txt", "sitemap-app.xml", "sitemap.xml");
+        new[] { "robots.txt.br", "robots.txt.gz", "sitemap-app.xml.br", "sitemap-app.xml.gz" }.All(f => File.Exists(Path.Combine(built, f))).Should().BeTrue();
+
+        _routes.Without.SiteFiles.RemovedFiles.Should().Equal("robots.txt", "sitemap-app.xml", "sitemap.xml");
+        Directory.EnumerateFiles(_routes.Without.BuiltFrontendDirectory).Select(Path.GetFileName).Should().NotContain(f => f.StartsWith("robots", StringComparison.Ordinal) || f.StartsWith("sitemap", StringComparison.Ordinal));
+
+        Directory.EnumerateFiles(_routes.Split.BuiltFrontendDirectory, "sitemap*.xml").Select(Path.GetFileName).Should().BeEquivalentTo(new[] { "sitemap.xml", "sitemap-app.xml" }, "no page of the other application is known");
+        _routes.SplitOutput.ToString().Should().Contain("Note: '/search' of the root application is marked #[sitemap(disallow)]");
+    }
+
+    [Fact]
+    public void a_release_build_stops_when_a_setting_needs_the_routes_and_the_enum_lacks_the_derive()
+    {
+        SkipUnlessRoutesBuilt();
+
+        _routes.PlainFailure.Should().NotBeNull();
+        _routes.PlainFailure.Message.Should().StartWith("The routes of the frontend in ").And.Contain("RobotsTxt needs them. Add the platform's Sitemap derive");
+        Directory.Exists(_routes.Folder.Combine("backend-plain/" + BuiltFrontend.FolderName)).Should().BeFalse("nothing is copied from a build that stops");
+    }
+
+    [Fact]
+    public void no_shipped_webassembly_file_holds_the_route_table()
+    {
+        SkipUnlessRoutesBuilt();
+
+        foreach (var result in new[] { _routes.Result, _routes.Split, _routes.Without })
+        {
+            //Act
+            var files = Directory.EnumerateFiles(result.BuiltFrontendDirectory, "*.wasm", SearchOption.AllDirectories).ToList();
+
+            //Assert
+            files.Should().NotBeEmpty();
+            foreach (var path in files)
+            {
+                using var file = File.OpenRead(path);
+                WasmCustomSections.Read(file, SiteMapSection.Name).Should().BeNull(path);
+                Encoding.Latin1.GetString(File.ReadAllBytes(path)).Contains("CBSM", StringComparison.Ordinal).Should().BeFalse(path);
+            }
+        }
+    }
+
     /// <summary>
     /// The chunk files the loader fetches: those dx gave its content hash. (A debug build also
     /// keeps dx's unhashed working copies in its wasm/ folder, which nothing requests.)
     /// </summary>
+    [Fact]
+    public void a_release_build_prerenders_the_pages_from_the_answers_of_the_real_backend()
+    {
+        SkipUnlessPreRendered();
+
+        //Arrange
+        var result = _pages.Result.PreRendering;
+        var folder = Path.Combine(_pages.Copy, PreRenderedPages.FolderName);
+
+        //Act
+        string Document(string address) => File.ReadAllText(Path.Combine(_pages.Copy, PreRenderedPages.GetFile(FrontendApplication.Default, address)));
+        var article = Document("/articles/harbour");
+
+        //Assert
+        result.Pages.Should().Equal("/", "/articles/harbour", "/articles/caf%C3%A9-au-lait");
+        PreRenderedPages.ReadList(_pages.Copy, FrontendApplication.Default).Should().Equal(result.Pages);
+        result.SkippedPages.Select(p => p.ToString()).Should().Equal("/styled (inline_style)", "/articles/lost (not_found)");
+        Directory.GetFiles(folder, "*.html").Should().HaveCount(3, "neither the page that is switched off nor the signed-in area nor a skipped page has a document");
+        Directory.GetFiles(folder, "*.html.br").Length.Should().Be(3);
+        Directory.GetFiles(folder, "*.html.gz").Length.Should().Be(3);
+        article.Should().Contain("<title>The harbour in winter</title>").And.Contain("Three boats stayed in the water").And.Contain("<div id=\"main\" data-attach=\"").And.Contain("id=\"codebrix-prerender\"").And.Contain("/api/articles/harbour");
+        Document("/").Should().Contain("The backend was started to prerender the pages.").And.Contain("href=\"/articles/caf");
+        var sitemap = XDocument.Load(Path.Combine(_pages.Copy, "sitemap-app.xml")).Root.Elements().Select(e => e.Value);
+        sitemap.Should().Equal(new[] { "", "plain", "styled", "articles/harbour", "articles/caf%C3%A9-au-lait", "articles/lost" }.Select(a => "https://www.example.com/" + a));
+        _pages.Output.ToString().Should().Contain("Prerendered 3 of 5 pages of the frontend in ").And.Contain("    The page /styled is not prerendered: it has a style attribute");
+    }
+
+    [Fact]
+    public void the_backend_is_gone_after_the_build_and_nothing_is_left_of_the_drawing()
+    {
+        SkipUnlessPreRendered();
+
+        //Act
+        var id = int.Parse(File.ReadAllText(_pages.Folder.Combine("backend/process-id.txt")), CultureInfo.InvariantCulture);
+        Action act = () => Process.GetProcessById(id);
+
+        //Assert
+        act.Should().Throw<ArgumentException>();
+        Directory.GetDirectories(_pages.Folder.Combine("frontend/target"), PreRenderStep.WorkFolderPrefix + "*").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void a_second_release_build_does_not_compile_the_frontend_for_this_machine_again_and_writes_the_same_documents()
+    {
+        SkipUnlessPreRendered();
+
+        //Assert
+        _pages.SecondProgramTime.Should().Be(_pages.FirstProgramTime);
+        _pages.Second.PreRendering.Pages.Should().Equal(_pages.Result.PreRendering.Pages);
+        _pages.FirstDocuments.Should().HaveCount(10, "three documents with two copies each, and the list");
+        FileHashes(Path.Combine(_pages.Copy, PreRenderedPages.FolderName)).Should().Equal(_pages.FirstDocuments);
+    }
+
+    [Fact]
+    public void the_backend_answers_a_prerendered_address_with_its_document()
+    {
+        SkipUnlessPreRendered();
+
+        //Arrange
+        string FileOf(string address) => File.ReadAllText(Path.Combine(_pages.Copy, PreRenderedPages.GetFile(FrontendApplication.Default, address)));
+        var index = File.ReadAllText(Path.Combine(_pages.Copy, "index.html"));
+
+        //Assert
+        _pages.Served["/articles/harbour"].Should().Be("200 " + FileOf("/articles/harbour"));
+        _pages.Served["/articles/caf%C3%A9-au-lait"].Should().Be("200 " + FileOf("/articles/caf%C3%A9-au-lait"));
+        _pages.Served["/styled"].Should().Be("200 " + index);
+        _pages.Served["/account"].Should().Be("200 " + index);
+        _pages.Served["/no/such/page"].Should().Be("404 " + index);
+        _pages.Served["/api/start"].Should().Be("200 started for the visitors");
+    }
+
+    [Fact]
+    public void a_debug_build_removes_the_prerendered_pages_of_a_release_build()
+    {
+        SkipUnlessPreRendered();
+
+        //Assert
+        _pages.Debug.PreRendering.Should().BeNull();
+        File.Exists(Path.Combine(_pages.Debug.BuiltFrontendDirectory, "index.html")).Should().BeTrue();
+        Directory.Exists(Path.Combine(_pages.Debug.BuiltFrontendDirectory, PreRenderedPages.FolderName)).Should().BeFalse();
+    }
+
     private static List<string> ChunkFiles(FrontendBuildResult result)
         => Directory.EnumerateFiles(result.BuiltApplicationDirectory, "chunk_*-dxh*.wasm", SearchOption.AllDirectories)
             .Select(Path.GetFileName)
@@ -584,5 +842,442 @@ public class PlatformFrontendDxBuildTests : IClassFixture<PlatformFrontendDxBuil
                 rsx! { p { "{shared_two_three(5)}" } }
             }
             """;
+    }
+
+    /// <summary>
+    /// Materializes a small frontend whose route enum derives <c>Sitemap</c> with every kind of
+    /// marking, a redirect, a catch-all and a child router from a path crate, and builds it in
+    /// Release with a setting that needs the route table (<c>RobotsTxt</c>), once more as one of
+    /// two applications with bundle splitting and <c>Sitemap</c>, and then in Debug; last, in
+    /// Release, a frontend whose route enum does not derive <c>Sitemap</c>.
+    /// </summary>
+    public sealed class RouteTableFixture : IAsyncLifetime
+    {
+        /// <summary>The temporary folder with frontend/, shop/ and the backend folders.</summary>
+        public TempFolder Folder { get; } = new TempFolder();
+
+        /// <summary>Why the builds cannot run on this machine, or null.</summary>
+        public string SkipReason { get; private set; }
+
+        /// <summary>A build's failure, or null.</summary>
+        public Exception Failure { get; private set; }
+
+        /// <summary>The release build.</summary>
+        public FrontendBuildResult Result { get; private set; }
+
+        /// <summary>
+        /// The release build of one application of two, with bundle splitting, into a backend whose
+        /// manifest holds the other one's route table (<see cref="SalesTable"/>).
+        /// </summary>
+        public FrontendBuildResult Split { get; private set; }
+
+        /// <summary>What that build lists of each application, the addresses with a space between them.</summary>
+        public IReadOnlyList<string> SplitPages { get; private set; }
+
+        /// <summary>What that build said.</summary>
+        public StringWriter SplitOutput { get; } = new StringWriter();
+
+        /// <summary>The route table an earlier build recorded for the application that is not built.</summary>
+        internal static readonly FrontendRouteTable SalesTable = new(new[] { new FrontendRouteDeclaration { Text = "/orders/:id", Name = "Route::Order" } });
+
+        /// <summary>
+        /// The debug build with the same settings, which records no route table, into a folder with
+        /// the files of the release build.
+        /// </summary>
+        public FrontendBuildResult Without { get; private set; }
+
+        /// <summary>What a release build with the same settings said of a frontend whose route enum lacks the derive, or null.</summary>
+        public Exception PlainFailure { get; private set; }
+
+        public async ValueTask InitializeAsync()
+        {
+            if (Environment.GetEnvironmentVariable(OptInVariable) != "1")
+            {
+                return;
+            }
+
+            var dx = BuiltFrontendFixture.AdoptedProgram(HostTools.DxName);
+            var wasmBindgen = BuiltFrontendFixture.AdoptedProgram(HostTools.WasmBindgenName);
+            if (dx == null || !File.Exists(dx) || !File.Exists(wasmBindgen))
+            {
+                SkipReason = BuiltFrontendFixture.NoDxReason();
+                return;
+            }
+
+            Folder.Write("shop/Cargo.toml",
+                "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ncodebrix-webplatform = \"*\"\n"
+                + "dioxus = { version = \"=0.7.10\", default-features = false, features = [\"minimal\", \"router\"] }\n");
+            Folder.Write("shop/src/lib.rs", ShopSource);
+            Folder.Write("frontend/Cargo.toml",
+                "[package]\nname = \"dx-route-test\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n"
+                + "codebrix-webplatform = { path = \"platform/codebrix-webplatform\" }\nshop = { path = \"../shop\" }\n"
+                + "dioxus = { version = \"=0.7.10\", default-features = false, features = [\"minimal\", \"web\", \"router\", \"document\", \"asset\", \"wasm-split\"] }\n");
+            Folder.Write("frontend/Dioxus.toml", "[application]\nname = \"dx-route-test\"\n");
+            Folder.Write("frontend/tailwind.css", "@import \"tailwindcss\";\n");
+            Folder.Write("frontend/src/main.rs", FrontendSource);
+            foreach (var backend in new[] { "backend", "backend-split", "backend-without", "backend-plain" })
+            {
+                Directory.CreateDirectory(Folder.Combine(backend));
+            }
+
+            PlatformFrontendOptions Options(bool sitemap) => new()
+            {
+                FrontendDirectory = Folder.Combine("frontend"),
+                BackendAssemblyPath = PagesBackend.WithoutPagesAssembly,
+                DxPath = dx,
+                WasmBindgenPath = wasmBindgen,
+                RobotsTxt = true,
+                Sitemap = sitemap,
+                BaseUrl = "https://www.example.com/",
+            };
+            try
+            {
+                var frontend = new PlatformFrontend(Options(sitemap: true));
+                await frontend.MaterializeAsync(TestContext.Current.CancellationToken);
+                Result = await frontend.BuildAsync(FrontendConfiguration.Release, Folder.Combine("backend"), TestContext.Current.CancellationToken);
+
+                // A build of ONE of two applications: the other one's table is in the manifest already.
+                var two = new PlatformFrontendOptions { BackendAssemblyPath = PagesBackend.Assembly, DxPath = dx, WasmBindgenPath = wasmBindgen, WasmSplit = true, Sitemap = true, BaseUrl = "https://www.example.com", Output = SplitOutput };
+                two.Applications.Add(new FrontendApplicationOptions { FrontendDirectory = Folder.Combine("frontend") });
+                two.Applications.Add(new FrontendApplicationOptions { Name = "sales", FrontendDirectory = Folder.Combine("sales") });
+                var both = new PlatformFrontend(two);
+                FrontendManifestWriter.Write(Folder.Combine("backend-split/" + BuiltFrontend.FolderName), new FrontendApplicationSet(both.Applications, new Dictionary<string, FrontendRouteTable> { ["sales"] = SalesTable }));
+                Split = await both.BuildAsync(null, FrontendConfiguration.Release, Folder.Combine("backend-split"), TestContext.Current.CancellationToken);
+                SplitPages = both.Applications.Zip(ApplicationPlan.Create(two), (a, p) => string.Join(' ', both.SitePages.PagesToList(p).Select(l => l.Address))).ToList();
+
+                // The debug build finds everything the release build wrote.
+                foreach (var file in Directory.EnumerateFiles(Result.BuiltFrontendDirectory, "*", SearchOption.AllDirectories))
+                {
+                    var copy = Folder.Combine("backend-without/" + BuiltFrontend.FolderName + "/" + Path.GetRelativePath(Result.BuiltFrontendDirectory, file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(copy));
+                    File.Copy(file, copy);
+                }
+
+                Without = await frontend.BuildAsync(FrontendConfiguration.Debug, Folder.Combine("backend-without"), TestContext.Current.CancellationToken);
+
+                // The same frontend folder (its compiled crates are used again) as another package, whose enum lacks the derive.
+                Folder.Write("frontend/Cargo.toml", File.ReadAllText(Folder.Combine("frontend/Cargo.toml")).Replace("dx-route-test", "dx-plain-test", StringComparison.Ordinal));
+                Folder.Write("frontend/src/main.rs", PlainSource);
+                try
+                {
+                    await new PlatformFrontend(Options(sitemap: false)).BuildAsync(FrontendConfiguration.Release, Folder.Combine("backend-plain"), TestContext.Current.CancellationToken);
+                }
+                catch (FrontendBuildException exception)
+                {
+                    PlainFailure = exception;
+                }
+            }
+            catch (FrontendBuildException exception)
+            {
+                Failure = exception;
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Folder.Dispose();
+            return ValueTask.CompletedTask;
+        }
+
+        private const string ShopSource = """
+            use codebrix_webplatform::Sitemap;
+            use dioxus::prelude::*;
+
+            #[derive(Clone, Debug, PartialEq, Routable, Sitemap)]
+            #[sitemap(signed_in("/account"))]
+            pub enum ShopRoute {
+                #[route("/")]
+                ShopHome {},
+                #[route("/:item")]
+                Item { item: String },
+                #[route("/account")]
+                Account {},
+            }
+
+            #[component]
+            fn ShopHome() -> Element {
+                rsx! { "The shop" }
+            }
+
+            #[component]
+            fn Item(item: String) -> Element {
+                rsx! { "{item}" }
+            }
+
+            #[component]
+            fn Account() -> Element {
+                rsx! { "The account" }
+            }
+            """;
+
+        private const string FrontendSource = """
+            use codebrix_webplatform::Sitemap;
+            use dioxus::prelude::*;
+            use shop::ShopRoute;
+
+            #[derive(Clone, Debug, PartialEq, Routable, Sitemap)]
+            #[sitemap(signed_in("/app"))]
+            #[pre_render(off("/lab"))]
+            enum Route {
+                #[route("/")]
+                Home {},
+                #[route("/sign-in?:next")]
+                #[sitemap(leave_out)]
+                SignIn { next: String },
+                #[route("/app")]
+                Dashboard {},
+                #[route("/app/help")]
+                #[sitemap(include)]
+                Help {},
+                #[route("/search?:word")]
+                #[sitemap(disallow)]
+                Search { word: String },
+                #[route("/our-home")]
+                #[pre_render(off)]
+                OurHome {},
+                #[route("/lab/:experiment")]
+                Lab { experiment: String },
+                #[nest("/sources")]
+                    #[route("/")]
+                    Sources {},
+                    #[route("/:id")]
+                    Source { id: String },
+                #[end_nest]
+                #[child("/shop")]
+                Shop { child: ShopRoute },
+                #[redirect("/old", || Route::Sources {})]
+                #[route("/:..segments")]
+                NotFound { segments: Vec<String> },
+            }
+
+            fn main() {
+                dioxus::launch(App);
+            }
+
+            #[component]
+            fn App() -> Element {
+                rsx! { Router::<Route> {} }
+            }
+
+            #[component]
+            fn Home() -> Element {
+                rsx! { h1 { "Home" } }
+            }
+
+            #[component]
+            fn SignIn(next: String) -> Element {
+                rsx! { "Sign in for {next}" }
+            }
+
+            #[component]
+            fn Dashboard() -> Element {
+                rsx! { "The dashboard" }
+            }
+
+            #[component]
+            fn Help() -> Element {
+                rsx! { "Help" }
+            }
+
+            #[component]
+            fn Search(word: String) -> Element {
+                rsx! { "{word}" }
+            }
+
+            #[component]
+            fn OurHome() -> Element {
+                rsx! { "Our home" }
+            }
+
+            #[component]
+            fn Lab(experiment: String) -> Element {
+                rsx! { "{experiment}" }
+            }
+
+            #[component]
+            fn Sources() -> Element {
+                rsx! { "Sources" }
+            }
+
+            #[component]
+            fn Source(id: String) -> Element {
+                rsx! { "{id}" }
+            }
+
+            #[component]
+            fn NotFound(segments: Vec<String>) -> Element {
+                rsx! { "There is no page {segments:?}" }
+            }
+            """;
+
+        private const string PlainSource = """
+            use dioxus::prelude::*;
+
+            #[derive(Clone, Debug, PartialEq, Routable)]
+            enum Route {
+                #[route("/")]
+                Home {},
+            }
+
+            fn main() {
+                dioxus::launch(App);
+            }
+
+            #[component]
+            fn App() -> Element {
+                rsx! { Router::<Route> {} }
+            }
+
+            #[component]
+            fn Home() -> Element {
+                rsx! { h1 { "Home" } }
+            }
+            """;
+    }
+
+    /// <summary>
+    /// The sample site (<see cref="SampleSite"/>) built in Release with prerendering, the sitemap
+    /// and <c>robots.txt</c>, its own backend really started for the pages; then again, served by
+    /// that backend as visitors get it; and last in Debug.
+    /// </summary>
+    public sealed class PreRenderFixture : IAsyncLifetime
+    {
+        /// <summary>The temporary folder with frontend/ and backend/.</summary>
+        public TempFolder Folder { get; } = new TempFolder();
+
+        /// <summary>Why the builds cannot run on this machine, or null.</summary>
+        public string SkipReason { get; private set; }
+
+        /// <summary>A build's failure, or null.</summary>
+        public Exception Failure { get; private set; }
+
+        /// <summary>The first release build.</summary>
+        public FrontendBuildResult Result { get; private set; }
+
+        /// <summary>The built frontend of the second release build, kept from the debug build.</summary>
+        public string Copy { get; private set; }
+
+        /// <summary>The files of the first build's prerendered pages, with their hashes.</summary>
+        public IReadOnlyList<string> FirstDocuments { get; private set; }
+
+        /// <summary>The same release build once more.</summary>
+        public FrontendBuildResult Second { get; private set; }
+
+        /// <summary>The debug build after them.</summary>
+        public FrontendBuildResult Debug { get; private set; }
+
+        /// <summary>What the first build said.</summary>
+        public StringWriter Output { get; } = new StringWriter();
+
+        /// <summary>When cargo last wrote the frontend's program for this machine: after the first and after the second build.</summary>
+        public DateTime FirstProgramTime { get; private set; }
+
+        /// <summary><see cref="FirstProgramTime"/> after the second build.</summary>
+        public DateTime SecondProgramTime { get; private set; }
+
+        /// <summary>What the backend answers in an ordinary start: the status and the body, by address.</summary>
+        public Dictionary<string, string> Served { get; } = new();
+
+        public async ValueTask InitializeAsync()
+        {
+            if (Environment.GetEnvironmentVariable(OptInVariable) != "1")
+            {
+                return;
+            }
+
+            var dx = BuiltFrontendFixture.AdoptedProgram(HostTools.DxName);
+            var wasmBindgen = BuiltFrontendFixture.AdoptedProgram(HostTools.WasmBindgenName);
+            if (dx == null || !File.Exists(dx) || !File.Exists(wasmBindgen))
+            {
+                SkipReason = BuiltFrontendFixture.NoDxReason();
+                return;
+            }
+
+            SampleSite.CopyFrontend(Folder.Combine("frontend"));
+            Directory.CreateDirectory(Folder.Combine("backend"));
+            var token = TestContext.Current.CancellationToken;
+            var frontend = new PlatformFrontend(new PlatformFrontendOptions
+            {
+                FrontendDirectory = Folder.Combine("frontend"),
+                BackendAssemblyPath = SampleSite.Assembly,
+                DxPath = dx,
+                WasmBindgenPath = wasmBindgen,
+                RobotsTxt = true,
+                Sitemap = true,
+                BaseUrl = "https://www.example.com",
+                PreRender = true,
+                Output = Output,
+            });
+            DateTime ProgramTime() => File.GetLastWriteTimeUtc(Folder.Combine("frontend/target/" + NativeFrontend.Profile + "/sample-site" + (OperatingSystem.IsWindows() ? ".exe" : string.Empty)));
+            try
+            {
+                await frontend.MaterializeAsync(token);
+                Result = await frontend.BuildAsync(FrontendConfiguration.Release, Folder.Combine("backend"), token);
+                FirstProgramTime = ProgramTime();
+                FirstDocuments = FileHashes(Path.Combine(Result.BuiltFrontendDirectory, PreRenderedPages.FolderName));
+                Second = await frontend.BuildAsync(FrontendConfiguration.Release, Folder.Combine("backend"), token);
+                SecondProgramTime = ProgramTime();
+                Copy = Folder.Combine("copy");
+                foreach (var file in Directory.EnumerateFiles(Second.BuiltFrontendDirectory, "*", SearchOption.AllDirectories))
+                {
+                    var copy = Path.Combine(Copy, Path.GetRelativePath(Second.BuiltFrontendDirectory, file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(copy));
+                    File.Copy(file, copy);
+                }
+
+                await ServeAsync();
+                Debug = await frontend.BuildAsync(FrontendConfiguration.Debug, Folder.Combine("backend"), token);
+            }
+            catch (FrontendBuildException exception)
+            {
+                Failure = exception;
+            }
+        }
+
+        /// <summary>Starts the backend as its developer does, over what was built, and asks it for pages.</summary>
+        private async Task ServeAsync()
+        {
+            var address = $"http://127.0.0.1:{PreRenderBackend.FreePort()}";
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            var backend = new ProcessRunner(null).RunAsync("dotnet", new[] { SampleSite.Assembly }, Folder.Combine("backend"), new Dictionary<string, string> { ["ASPNETCORE_URLS"] = address }, echo: false, stop.Token);
+            try
+            {
+                using var client = new HttpClient();
+                foreach (var page in new[] { "/api/start", "/articles/harbour", "/articles/caf%C3%A9-au-lait", "/styled", "/account", "/no/such/page" })
+                {
+                    for (var attempt = 0; ; attempt++)
+                    {
+                        try
+                        {
+                            using var response = await client.GetAsync(address + page, stop.Token);
+                            Served[page] = $"{(int)response.StatusCode} {await response.Content.ReadAsStringAsync(stop.Token)}";
+                            break;
+                        }
+                        catch (HttpRequestException) when (attempt < 300 && !backend.IsCompleted)
+                        {
+                            await Task.Delay(100, stop.Token);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                await stop.CancelAsync();
+                try
+                {
+                    await backend;
+                }
+                catch (OperationCanceledException)
+                {
+                    //Stopped, as it was to be.
+                }
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Folder.Dispose();
+            return ValueTask.CompletedTask;
+        }
     }
 }

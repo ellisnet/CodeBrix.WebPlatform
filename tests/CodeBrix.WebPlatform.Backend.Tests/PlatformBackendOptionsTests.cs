@@ -87,4 +87,8 @@ public class PlatformBackendOptionsTests
         options.ExcludedFileSources.Should().BeEmpty();
         PlatformBackendPaths.FileSources.Should().Be("/api/file-sources");
     }
+
+    [Fact]
+    public void the_top_level_catch_all_route_is_a_404_by_default()
+        => new PlatformBackendOptions().TreatCatchAllRouteAsNotFound.Should().BeTrue();
 }

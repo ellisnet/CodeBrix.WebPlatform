@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using CodeBrix.WebPlatform.Core.Applications;
+using CodeBrix.WebPlatform.Core.PreRendering;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
 
@@ -11,7 +12,10 @@ namespace CodeBrix.WebPlatform.Backend.Internal;
 
 /// <summary>
 /// The built frontend's files (<c>frontend-built/</c>) without the frontend manifest, without the
-/// folder's own <c>.gitignore</c> and without the compressed copies the frontend build writes.
+/// folder's own <c>.gitignore</c>, without the prerendered pages and without the compressed
+/// copies the frontend build writes. The prerendered pages are a folder of their own
+/// (<see cref="PreRenderedPages.IsInFolder(string)"/>): they are sent for their pages' addresses
+/// only, through a provider that is made to show them.
 /// The manifest is recognised both by the address asked for (its name at the folder's top in any
 /// casing, also with the trailing dots, spaces or stream suffix a Windows file system ignores)
 /// and by the physical file it resolves to, so no spelling of the address reaches it; the
@@ -24,6 +28,7 @@ internal sealed class ManifestHidingFileProvider : IFileProvider
 {
     private readonly IFileProvider _inner;
     private readonly string _manifestPath;
+    private readonly bool _hidePreRenderedPages;
 
     /// <summary>The name of the file the frontend build writes to keep the folder out of git.</summary>
     public const string GitIgnoreFileName = ".gitignore";
@@ -31,8 +36,10 @@ internal sealed class ManifestHidingFileProvider : IFileProvider
     /// <summary>The built frontend's files, read through <paramref name="inner"/>.</summary>
     /// <param name="inner">The folder's files.</param>
     /// <param name="builtFrontendPath">The folder's full path, to know the manifest's physical file; null when there is no folder.</param>
-    public ManifestHidingFileProvider(IFileProvider inner, string builtFrontendPath)
+    /// <param name="hidePreRenderedPages">False only for the provider the prerendered pages are served from.</param>
+    public ManifestHidingFileProvider(IFileProvider inner, string builtFrontendPath, bool hidePreRenderedPages = true)
     {
+        _hidePreRenderedPages = hidePreRenderedPages;
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _manifestPath = string.IsNullOrEmpty(builtFrontendPath)
             ? null
@@ -42,6 +49,11 @@ internal sealed class ManifestHidingFileProvider : IFileProvider
     /// <inheritdoc/>
     public IFileInfo GetFileInfo(string subpath)
     {
+        if (IsHiddenPage(subpath))
+        {
+            return new NotFoundFileInfo(subpath);
+        }
+
         var info = _inner.GetFileInfo(subpath);
         return IsManifestAddress(subpath) || IsRootAddress(subpath, GitIgnoreFileName) || IsManifestFile(info) || IsCopyAddress(subpath)
             ? new NotFoundFileInfo(subpath ?? string.Empty)
@@ -62,6 +74,11 @@ internal sealed class ManifestHidingFileProvider : IFileProvider
     /// <inheritdoc/>
     public IDirectoryContents GetDirectoryContents(string subpath)
     {
+        if (IsHiddenPage(subpath))
+        {
+            return NotFoundDirectoryContents.Singleton;
+        }
+
         var contents = _inner.GetDirectoryContents(subpath);
         return contents.Exists ? new FilteredContents(contents, this, string.IsNullOrEmpty(subpath?.Replace('\\', '/').Trim('/'))) : contents;
     }
@@ -130,6 +147,8 @@ internal sealed class ManifestHidingFileProvider : IFileProvider
         return original.Exists && !original.IsDirectory;
     }
 
+    private bool IsHiddenPage(string subpath) => _hidePreRenderedPages && PreRenderedPages.IsInFolder(subpath);
+
     private static bool IsCopyName(string name)
         => name.EndsWith(".br", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
 
@@ -169,7 +188,7 @@ internal sealed class ManifestHidingFileProvider : IFileProvider
         {
             var files = _inner.ToList();
             var names = new HashSet<string>(files.Where(f => !f.IsDirectory).Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
-            return files.Where(f => !_owner.IsManifestFile(f) && !IsCopyOf(f, names)
+            return files.Where(f => !_owner.IsManifestFile(f) && !_owner.IsHiddenPage(f.Name) && !IsCopyOf(f, names)
                     && !(_top && string.Equals(f.Name, GitIgnoreFileName, StringComparison.OrdinalIgnoreCase)))
                 .GetEnumerator();
         }

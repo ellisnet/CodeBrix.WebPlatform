@@ -12,7 +12,8 @@ namespace CodeBrix.WebPlatform.FrontendBuilder.SharedCrate;
 /// SignalR client (with a fake hub for native unit tests), the error type that reads
 /// CodeBrix.WebPlatform.Core's <c>ApiProblem</c>, query strings, the browser helpers and the
 /// calendar date type (in the browser-free types crate inside its folder,
-/// <see cref="TypesCrateName"/>). The crate's source travels inside this assembly;
+/// <see cref="TypesCrateName"/>), and the <c>Sitemap</c> derive for a router's route enum (in the
+/// macro crate inside its folder, <see cref="MacrosCrateName"/>). The crate's source travels inside this assembly;
 /// <see cref="PlatformFrontend.MaterializeAsync"/> writes it out with
 /// <see cref="ExtractTo(string)"/>, and the frontend names the folder as a path dependency in its
 /// <c>Cargo.toml</c>.
@@ -40,6 +41,20 @@ public static class SharedRustCrate
 
     /// <summary>The folder of the types crate inside the shared crate's folder (<c>platform/codebrix-webplatform/types</c>).</summary>
     public const string TypesFolderName = "types";
+
+    /// <summary>
+    /// The package name of the shared crate's derive macros (<c>Sitemap</c>, for a router's route
+    /// enum): a crate of its own, because Rust allows them in no other kind, in the folder
+    /// <see cref="MacrosFolderName"/> inside the shared crate's folder. The shared crate
+    /// re-exports what it holds (<c>codebrix_webplatform::Sitemap</c>), so a frontend never names it.
+    /// </summary>
+    public const string MacrosCrateName = "codebrix-webplatform-macros";
+
+    /// <summary>The macro crate's name in Rust source.</summary>
+    public const string MacrosRustName = "codebrix_webplatform_macros";
+
+    /// <summary>The folder of the macro crate inside the shared crate's folder (<c>platform/codebrix-webplatform/macros</c>).</summary>
+    public const string MacrosFolderName = "macros";
 
     private const string ResourcePrefix = "CodeBrix.WebPlatform.FrontendBuilder.Rust/";
     private const string ManifestFile = "Cargo.toml";

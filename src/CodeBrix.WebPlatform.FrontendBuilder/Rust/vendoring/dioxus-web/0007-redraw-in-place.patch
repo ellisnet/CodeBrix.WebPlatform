@@ -1,0 +1,75 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -42,6 +42,8 @@
+ [features]
+ # CodeBrix change: settle, then attach to a page that arrived with its HTML (src/attach).
+ attach = [
++    # CodeBrix change: Dioxus's HTML renderer writes the page that is drawn afresh in place.
++    "dep:dioxus-ssr",
+     "dep:gloo-timers",
+     "web-sys/Element",
+     "web-sys/Node",
+@@ -131,6 +133,12 @@
+ [dependencies.dioxus-signals]
+ version = "0.7.10"
+ 
++# CodeBrix change: for the attach feature.
++[dependencies.dioxus-ssr]
++version = "0.7.10"
++optional = true
++default-features = false
++
+ [dependencies.futures-channel]
+ version = "0.3.32"
+ 
+diff -ruN a/Cargo.toml.orig b/Cargo.toml.orig
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -18,6 +18,8 @@
+ dioxus-document = { workspace = true }
+ dioxus-devtools = { workspace = true }
+ dioxus-signals = { workspace = true }
++# CodeBrix change: for the attach feature.
++dioxus-ssr = { workspace = true, optional = true }
+ dioxus-interpreter-js = { workspace = true, features = [
+     "minimal_bindings",
+     "webonly",
+@@ -94,7 +96,8 @@
+ 
+ [features]
+ # CodeBrix change: settle, then attach to a page that arrived with its HTML (src/attach).
+-attach = ["dep:gloo-timers", "web-sys/Element", "web-sys/Node", "web-sys/NodeList", "web-sys/TreeWalker"]
++# CodeBrix change: Dioxus's HTML renderer writes the page that is drawn afresh in place.
++attach = ["dep:dioxus-ssr", "dep:gloo-timers", "web-sys/Element", "web-sys/Node", "web-sys/NodeList", "web-sys/TreeWalker"]
+ default = ["mounted", "devtools", "document"]
+ hydrate = ["web-sys/Comment", "dep:serde", "dep:dioxus-fullstack-core"]
+ mounted = [
+diff -ruN a/src/attach/mod.rs b/src/attach/mod.rs
+--- a/src/attach/mod.rs
++++ b/src/attach/mod.rs
+@@ -24,6 +24,8 @@
+ mod check;
+ // CodeBrix change: the head elements asked for while attaching.
+ pub(crate) mod head;
++// CodeBrix change: the application's page drawn afresh in place.
++mod redraw;
+ 
+ use std::cell::{Cell, RefCell};
+ 
+diff -ruN a/src/attach/redraw.rs b/src/attach/redraw.rs
+--- a/src/attach/redraw.rs
++++ b/src/attach/redraw.rs
+@@ -0,0 +1,12 @@
++// CodeBrix change: this file is new: the application's page drawn afresh in place.
++
++use dioxus_core::VirtualDom;
++use web_sys::Element;
++
++/// Puts the page the application has drawn where the page that arrived stands, in one step: as
++/// HTML, with the marks the binding needs, written by the renderer that writes prerendered pages.
++/// The application does not start again; nothing it knows is lost and nothing is asked again.
++pub(super) fn redraw(virtual_dom: &VirtualDom, root: &Element) {
++    root.set_inner_html(&dioxus_ssr::pre_render(virtual_dom));
++    super::head::add_missing();
++}

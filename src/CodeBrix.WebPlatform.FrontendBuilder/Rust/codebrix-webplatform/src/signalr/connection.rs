@@ -32,6 +32,7 @@ use super::transport::{EventQueue, Failure, NegotiateReply, Socket, Transport, T
 use super::{ConnectionState, HubDescriptor, HubError};
 use crate::api::client::{self, RefreshOutcome};
 use crate::app_runtime::AppRuntime;
+use crate::prerender;
 
 /// Delays before the reconnect attempts after a connection is lost; the last one repeats.
 /// A first connection that fails retries from the second entry.
@@ -445,7 +446,12 @@ enum Attempt {
 
 /// The connection task: attempt, run until lost, back off, repeat; until shut down or refused
 /// for want of a session.
+///
+/// It begins once the application is attached, on a page that was prerendered: a connection that
+/// opened before could draw something else than the machine that built the page, which has none.
 async fn drive(inner: Rc<Inner>, epoch: u64) {
+    // Shut down meanwhile: the loop sees it.
+    prerender::wait_until_attached!();
     let mut retry: Option<usize> = None;
     loop {
         if let Some(n) = retry {

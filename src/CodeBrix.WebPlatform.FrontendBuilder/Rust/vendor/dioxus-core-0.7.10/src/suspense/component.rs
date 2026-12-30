@@ -1,3 +1,11 @@
+// ===============================================================================================
+// NOTICE OF CHANGE (Apache License, Version 2.0, section 4(b)): this file is MODIFIED from the
+// crates.io release of dioxus-core 0.7.10 by the CodeBrix.WebPlatform project. Each changed place
+// carries a comment that starts with "CodeBrix change:".
+// Every change to the crate, with its reason, is recorded in the CodeBrix.WebPlatform repository
+// (https://github.com/ellisnet/CodeBrix.WebPlatform), in
+// src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/dioxus-core.
+// ===============================================================================================
 use crate::{innerlude::*, scope_context::SuspenseLocation};
 
 /// Properties for the [`SuspenseBoundary()`] component.
@@ -460,6 +468,9 @@ impl SuspenseBoundaryProps {
             let suspense_context = scope.state().suspense_boundary().unwrap().clone();
             let suspended_nodes = suspense_context.suspended_nodes();
             let suspended = !suspense_context.suspended_futures().is_empty();
+            // CodeBrix change: a boundary that is not on the page itself, because one further out shows its
+            // fallback, is diffed without writing to the page.
+            let to = to.filter(|_| last_rendered_node.is_on_page(dom));
             match (suspended_nodes, suspended) {
                 // We already have suspended nodes that still need to be suspended
                 // Just diff the normal and suspended nodes

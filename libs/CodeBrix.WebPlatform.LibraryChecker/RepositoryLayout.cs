@@ -49,12 +49,27 @@ public sealed class RepositoryLayout
     /// <summary>The platform's vendored crates, which the FrontendBuilder package ships as one archive.</summary>
     public string PlatformVendor => Path.Combine(PlatformRust, "vendor");
 
-    /// <summary>The upgrade notes of the platform's crates chosen by name.</summary>
+    /// <summary>
+    /// The records of the platform's crates chosen by name (their upgrade notes) and of the
+    /// platform's crates that are patched (pristine archive, checksum, patches and notes).
+    /// </summary>
     public string PlatformVendoring => Path.Combine(PlatformRust, "vendoring");
 
+    /// <summary>The platform crates' records, relative to the repository root, with forward slashes.</summary>
+    public string PlatformVendoringRelative => Relative(PlatformVendoring);
+
     /// <summary>
-    /// The records of the platform's ONE patched crate, web-sys: its pristine crates.io archive
-    /// and checksum, the generated release record and released-features list, and the notes.
+    /// The generated list of the platform's crates whose content differs from crates.io's, embedded
+    /// in the FrontendBuilder assembly.
+    /// </summary>
+    public string PatchedCratesFile => Path.Combine(PlatformVendoring, "PATCHED-CRATES.txt");
+
+    /// <summary>The hand-written notices file at the repository root, packed into every package.</summary>
+    public string RootNoticesFile => Combine("THIRD-PARTY-NOTICES.txt");
+
+    /// <summary>
+    /// The records of the platform's crate that is patched BY RULE, web-sys: its pristine crates.io
+    /// archive and checksum, the generated release record and released-features list, and the notes.
     /// </summary>
     public string WebSysRecords => Path.Combine(PlatformVendoring, "web-sys");
 

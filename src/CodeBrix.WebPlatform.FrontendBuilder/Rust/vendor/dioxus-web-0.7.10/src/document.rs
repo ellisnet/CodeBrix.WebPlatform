@@ -1,3 +1,11 @@
+// ===============================================================================================
+// NOTICE OF CHANGE (Apache License, Version 2.0, section 4(b)): this file is MODIFIED from the
+// crates.io release of dioxus-web 0.7.10 by the CodeBrix.WebPlatform project. Each changed place
+// carries a comment that starts with "CodeBrix change:".
+// Every change to the crate, with its reason, is recorded in the CodeBrix.WebPlatform repository
+// (https://github.com/ellisnet/CodeBrix.WebPlatform), in
+// src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/dioxus-web.
+// ===============================================================================================
 use dioxus_core::queue_effect;
 use dioxus_core::ScopeId;
 use dioxus_core::{provide_context, Runtime};
@@ -179,6 +187,12 @@ fn append_element_to_head(
     }
     if text_content.is_some() {
         element.set_text_content(text_content);
+    }
+    // CodeBrix change: a page that arrived with its HTML has its head elements already.
+    #[cfg(feature = "attach")]
+    if crate::attach::attaching() {
+        crate::attach::head::keep(head, element);
+        return Ok(());
     }
     head.append_child(&element)?;
 

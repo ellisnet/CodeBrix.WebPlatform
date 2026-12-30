@@ -7,8 +7,30 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\CodeBrix.WebPlatform.FrontendBuilder\CodeBrix.WebPlatform.FrontendBuilder.csproj" />
     <!-- A small backend to materialize a frontend from. It is built with this project and found beside it. -->
-    <ProjectReference Include="..\CodeBrix.WebPlatform.BackendMapper.Tests.SampleBackend\CodeBrix.WebPlatform.BackendMapper.Tests.SampleBackend.csproj" />
+    <ProjectReference Include="..\CodeBrix.WebPlatform.BackendMapper.Tests.SampleBackend\CodeBrix.WebPlatform.BackendMapper.Tests.SampleBackend.csproj" OutputItemType="_PlainBackend" />
+    <!-- A backend program with a page class, which the page-list program is started against. It is built with this project and used in its own output folder, as a real one. -->
+    <ProjectReference Include="..\CodeBrix.WebPlatform.PageList.Tests.SampleBackend\CodeBrix.WebPlatform.PageList.Tests.SampleBackend.csproj" ReferenceOutputAssembly="false" OutputItemType="_PagesBackend" Private="false" />
+    <!-- A small whole site with a backend that is really started, for the prerendered pages. It is used in its own output folder too. -->
+    <ProjectReference Include="..\CodeBrix.WebPlatform.FrontendBuilder.Tests.SampleSite\CodeBrix.WebPlatform.FrontendBuilder.Tests.SampleSite.csproj" ReferenceOutputAssembly="false" OutputItemType="_SampleSite" Private="false" />
   </ItemGroup>
+
+  <!-- Where the backends were built, for the tests (Helpers/Frontends.cs, Helpers/PagesBackend.cs, Helpers/SampleSite.cs). -->
+  <Target Name="_NameBackends" AfterTargets="ResolveProjectReferences" BeforeTargets="GetAssemblyAttributes;GenerateAssemblyInfo">
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>PagesBackend</_Parameter1>
+        <_Parameter2>@(_PagesBackend)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>SampleSite</_Parameter1>
+        <_Parameter2>@(_SampleSite)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>PlainBackend</_Parameter1>
+        <_Parameter2>@(_PlainBackend)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
 
   <!--
     The packaged Tailwind program of the machine the tests are built on, copied into this

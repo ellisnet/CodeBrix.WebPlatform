@@ -11,7 +11,7 @@ namespace CodeBrix.WebPlatform.Backend.Internal;
 
 /// <summary>
 /// The files the backend serves: the built frontend's (<see cref="Built"/>: <c>frontend-built/</c>
-/// without its manifest, its <c>.gitignore</c> and its compressed copies) and the developer's own
+/// without its manifest, its <c>.gitignore</c>, its prerendered pages and its compressed copies) and the developer's own
 /// (<see cref="Own"/>: the web root, <c>wwwroot/</c>, without the offline file and without a
 /// file of the manifest's name at its top). When an address names a file in both, the side
 /// <see cref="FrontendFilePrecedence"/> says wins.
@@ -27,14 +27,28 @@ internal sealed class FrontendFileProvider : IFileProvider
     /// <param name="webRoot">The web root's files (the host's web root provider).</param>
     /// <param name="precedence">Which side wins at an address both have.</param>
     public FrontendFileProvider(IFileProvider built, string builtFrontendPath, IFileProvider webRoot, FrontendFilePrecedence precedence)
+        : this(new ManifestHidingFileProvider(built, builtFrontendPath), builtFrontendPath, webRoot, precedence)
     {
-        ArgumentNullException.ThrowIfNull(built);
+    }
+
+    private FrontendFileProvider(ManifestHidingFileProvider built, string builtFrontendPath, IFileProvider webRoot, FrontendFilePrecedence precedence)
+    {
         ArgumentException.ThrowIfNullOrEmpty(builtFrontendPath);
-        Built = new ManifestHidingFileProvider(built, builtFrontendPath);
+        Built = built;
         Own = new OwnFileProvider(webRoot ?? new NullFileProvider());
         _builtWins = precedence != FrontendFilePrecedence.WebRootWins;
         _builtPrefix = Path.GetFullPath(builtFrontendPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
     }
+
+    /// <summary>
+    /// The built frontend's files with its prerendered pages, and nothing of the web root: only
+    /// for the answer to a page's address, never for the address of a request.
+    /// </summary>
+    /// <param name="built">The built frontend's files.</param>
+    /// <param name="builtFrontendPath">The built frontend's full path.</param>
+    public static FrontendFileProvider WithPreRenderedPages(IFileProvider built, string builtFrontendPath)
+        => new(new ManifestHidingFileProvider(new ReadableFileProvider(built), builtFrontendPath, hidePreRenderedPages: false),
+            builtFrontendPath, null, FrontendFilePrecedence.BuiltFrontendWins);
 
     /// <summary>The built frontend's files.</summary>
     public ManifestHidingFileProvider Built { get; }

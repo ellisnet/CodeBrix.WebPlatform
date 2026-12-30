@@ -1,8 +1,10 @@
 using System;
+using System.IO;
 using System.Linq;
 using CodeBrix.WebPlatform.Backend.Internal;
 using CodeBrix.WebPlatform.Backend.Problems;
 using CodeBrix.WebPlatform.Core.FileSources;
+using CodeBrix.WebPlatform.Core.PreRendering;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -27,13 +29,25 @@ public static class PlatformBackendServiceCollectionExtensions
     /// <c>AddControllers()</c> does not matter. Then call
     /// <see cref="PlatformBackendApplicationExtensions.UsePlatformBackend(Microsoft.AspNetCore.Builder.WebApplication)"/>
     /// on the built application.
+    /// <para>
+    /// When the frontend build starts the backend for the pages it prerenders
+    /// (<see cref="PlatformBackendStart.IsForPreRendering"/>), this call also sees to the
+    /// platform's part of such a start.
+    /// </para>
     /// </summary>
     /// <param name="services">The application's services.</param>
     /// <param name="configure">Sets the options; null keeps every default (every piece on, no
     /// Content-Security-Policy). May be called more than once; the settings add up.</param>
     /// <returns>The same services.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="services"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The environment variable
+    /// <see cref="PreRenderingStart.AddressVariable"/> is set, and not to an address the frontend
+    /// build could have set it to.</exception>
     public static IServiceCollection AddPlatformBackend(this IServiceCollection services, Action<PlatformBackendOptions> configure = null)
+        => Add(services, configure, Environment.GetEnvironmentVariable(PreRenderingStart.AddressVariable), Console.OpenStandardInput);
+
+    /// <summary>The services call, with the environment's part given (<see cref="PreRenderingRun.AddTo"/>).</summary>
+    internal static IServiceCollection Add(IServiceCollection services, Action<PlatformBackendOptions> configure, string preRenderingAddress, Func<Stream> buildInput)
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddOptions<PlatformBackendOptions>();
@@ -48,6 +62,7 @@ public static class PlatformBackendServiceCollectionExtensions
         }
 
         services.AddSingleton<PlatformBackendRegistration>();
+        PreRenderingRun.AddTo(services, preRenderingAddress, buildInput);
         services.AddSingleton(provider => FileSourceRegistryFactory.Create(
             provider.GetRequiredService<IOptions<PlatformBackendOptions>>().Value,
             provider.GetRequiredService<IHostEnvironment>().ApplicationName));

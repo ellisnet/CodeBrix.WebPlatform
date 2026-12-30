@@ -1,3 +1,11 @@
+// ===============================================================================================
+// NOTICE OF CHANGE (Apache License, Version 2.0, section 4(b)): this file is MODIFIED from the
+// crates.io release of dioxus-core 0.7.10 by the CodeBrix.WebPlatform project. Each changed place
+// carries a comment that starts with "CodeBrix change:".
+// Every change to the crate, with its reason, is recorded in the CodeBrix.WebPlatform repository
+// (https://github.com/ellisnet/CodeBrix.WebPlatform), in
+// src/CodeBrix.WebPlatform.FrontendBuilder/Rust/vendoring/dioxus-core.
+// ===============================================================================================
 use std::{
     any::TypeId,
     ops::{Deref, DerefMut},
@@ -50,7 +58,11 @@ impl VirtualDom {
             // If it is suspended, we need to diff it but write the mutations nothing
             // Note: It is important that we still diff the scope even if it is suspended, because the scope may render other child components which may change between renders
             let mut render_to = to.filter(|_| self.runtime.scope_should_render(scope));
-            old.diff_node(new_real_nodes, self, render_to.as_deref_mut());
+            // CodeBrix change: nodes that are not on the page are diffed without writing to it. The check above
+            // asks the nearest suspense boundary only, and one further out may be showing its fallback.
+            let on_page = old.is_on_page(self);
+            let write_to = render_to.as_deref_mut().filter(|_| on_page);
+            old.diff_node(new_real_nodes, self, write_to);
 
             self.scopes[scope.0].last_rendered_node = Some(LastRenderedNode::new(new_nodes));
 
